@@ -1,34 +1,65 @@
-# Berlin Sublet Calculator
+# Zwischenmiete: Berlin Sublet Calculator
 
-Calculates what renting a Berlin apartment and subletting it (per room or as a whole) is worth over the years.
+A web calculator for one business idea: **rent an apartment in Berlin, furnish it, and sublet it** (room by room as a WG, or as a whole furnished apartment). Enter the apartment's details to see how much cash you need upfront, how much you make each month, and what the investment is worth after 1, 2, 5 or more years.
 
-## Run
+It is built as **rules as code**: every price, cost and legal rule is a named rule in one file ([`js/rules.js`](js/rules.js)), and the results page shows which rule produced each number.
+
+## Features
+
+- **Address → distance to center.** Type the address and it is looked up on OpenStreetMap. The straight-line distance to Alexanderplatz sets the location zone, and the zone sets market prices.
+- **Market value for subletting.** Each room's rent is estimated from the zone and its size (or you type your own). You can also sublet the whole apartment at €/m².
+- **Furnishing cost per m²**, separately for bedrooms, living areas and the kitchen, depending on whether the furniture is **all from Kleinanzeigen**, a mix, or all new. Already furnished apartments and fitted kitchens (Einbauküche) are taken into account.
+- **Setup period.** The first month(s) are empty while you get the place ready: you pay rent and earn nothing. The deposit (Kaution), agent fee, Ablöse, renovation and furniture all count as upfront costs.
+- **Multi-year projection:** occupancy, yearly price increases on both your lease and the sublet, running costs, a repairs reserve, a furniture replacement reserve, and optional tax.
+- **Results:** upfront cash, monthly profit, year 1 result, break-even month, value after N years (cash + deposit back + furniture value), a cumulative cash chart, a year-by-year table and a CSV export.
+- **Legal checks:** landlord's sublet permission (§540 BGB), deposit cap (§551 BGB), a rough **Mietpreisbremse** limit for your subtenants, and Zweckentfremdungsverbot for short-term rentals.
+
+## Run it
+
+You don't need to install anything. Serve the folder and open it in a browser:
 
 ```bash
+git clone https://github.com/HamzaMhirsi/zwischenmiete-temporary-sublet.git
+cd zwischenmiete-temporary-sublet
 python3 -m http.server 8765
 ```
 
-Then open http://localhost:8765. Inputs are saved in the browser automatically.
+Then open <http://localhost:8765>. Your inputs are saved in the browser. **Reset** clears them.
 
-## Files
+## Tests
 
-- `js/rules.js`: **all rules and default assumptions** (rules as code). Change prices, zones and €/m² rates in `PARAMS`.
-- `js/app.js`: the web form and results display only. It contains no calculations.
-- `tests/rules.test.js`: run with `node --test tests/rules.test.js`.
+```bash
+node --test tests/rules.test.js
+```
 
-## Rules
+## Project structure
+
+| File | Purpose |
+|---|---|
+| `index.html` | The input form and results layout |
+| `js/rules.js` | **All rules and default assumptions** (`PARAMS`) plus `calculate()` |
+| `js/app.js` | Display only: reads the form, calls `Rules.calculate`, shows the results |
+| `css/styles.css` | Styling (light and dark mode) |
+| `tests/rules.test.js` | Unit tests for the rules |
+
+## The rules
 
 | Rule | What it does |
 |---|---|
-| R1 Distance | Straight-line km from the address (geocoded via OpenStreetMap) to Alexanderplatz |
-| R2 Zone | A < 5 km, B < 8 km, C < 13 km, D beyond. Sets market prices and the Mietspiegel |
-| R3/R4 Market rent | Room rent by zone ± €15 per m² vs. a 14 m² room, or whole apartment €/m² |
-| R5 Furnishing | €/m² for bedrooms / common areas / kitchen, by source (new, mix, Kleinanzeigen), min per room |
-| R6 Renovation | €/m² of total area |
-| R7 Growth | Yearly sublet price, own-lease and running-cost increases |
-| R8 Exit value | Cumulative cash + deposit back + furniture residual (5-year linear) |
+| R1 Distance | Straight-line km from the address to Alexanderplatz |
+| R2 Zone | A < 5 km (inside the S-Bahn ring), B < 8 km, C < 13 km, D beyond |
+| R3 Room rent | Zone base price for a 14 m² room, ±€15 for each m² above or below |
+| R4 Whole apartment | Zone €/m² × size |
+| R5 Furnishing | €/m² for bedrooms, common areas and kitchen, by furniture source, with a minimum per room and Kleinanzeigen transport |
+| R6 Renovation | €/m² of total area (none, light or heavy) |
+| R7 Growth | Yearly increases for sublet prices, your lease and running costs |
+| R8 Exit value | Cumulative cash + deposit back + furniture residual value (5-year linear) |
 | R9 Setup | First N months: you pay rent, no income |
 | R10 Tax | Optional flat % on profit after furniture depreciation |
-| L1–L4 Legal | Sublet permission, deposit cap (§551), Mietpreisbremse estimate, Zweckentfremdung |
+| L1–L4 Legal | Sublet permission, deposit cap, Mietpreisbremse estimate, Zweckentfremdung |
 
-All defaults are rough estimates, not legal or tax advice.
+To change an assumption (for example room prices in a zone, or Kleinanzeigen €/m²), edit `PARAMS` at the top of `js/rules.js`.
+
+## Disclaimer
+
+All default prices are rough estimates for 2025/2026 and should be checked against real listings. This is not legal or tax advice. Subletting in Berlin is restricted by the Mietpreisbremse and needs the landlord's permission, so talk to a Mieterverein or a lawyer before signing a lease.
