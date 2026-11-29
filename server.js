@@ -15,11 +15,21 @@ try { process.loadEnvFile(path.join(here, '.env')); } catch { /* no .env yet */ 
 
 const Rules = createRequire(import.meta.url)('./js/rules.js');
 const PORT = Number(process.env.PORT) || 8765;
-const MODEL = 'claude-opus-5-5';
+// Two ways to get a key: OpenRouter (OPENROUTER_API_KEY, keys start with sk-or-)
+// or Anthropic directly (ANTHROPIC_API_KEY). An sk-or- key in either variable uses OpenRouter.
+const clean = (v) => (v && !v.includes('your-key') ? v.trim() : '');
+const KEY = clean(process.env.OPENROUTER_API_KEY) || clean(process.env.ANTHROPIC_API_KEY);
+const PROVIDER = KEY.startsWith('sk-or-') ? 'openrouter' : 'anthropic';
+const MODEL = PROVIDER === 'openrouter'
+  ? (process.env.OPENROUTER_MODEL || 'anthropic/claude-opus-5.5')
+  : (process.env.ANTHROPIC_MODEL || 'claude-opus-5-5');
 
-const hasKey = () => Boolean(process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_API_KEY.includes('your-key'));
+const hasKey = () => Boolean(KEY);
 let client = null;
-const getClient = () => (client ??= new Anthropic());
+const getClient = () => (client ??= PROVIDER === 'openrouter'
+  // OpenRouter speaks the Anthropic Messages API at /api/v1/messages with a Bearer token.
+  ? new Anthropic({ baseURL: 'https://openrouter.ai/api', apiKey: null, authToken: KEY })
+  : new Anthropic({ apiKey: KEY }));
 
 // ---------------------------------------------------------------------------
 // AI analysis
@@ -84,12 +94,14 @@ async function analyze(input, notes) {
     listing_notes: notes || null,
     rules_engine_result: compactResult(result),
   };
+  const userMsg = `Analyse this sublet business case:\n\n${JSON.stringify(payload, null, 2)}`;
+  if (PROVIDER === 'openrouter') return analyzeViaOpenRouter(userMsg);
   const response = await getClient().messages.parse({
     model: MODEL,
     max_tokens: 16000,
     output_config: { effort: 'high', format: zodOutputFormat(Analysis) },
     system: SYSTEM,
-    messages: [{ role: 'user', content: `Analyse this sublet business case:\n\n${JSON.stringify(payload, null, 2)}` }],
+    messages: [{ role: 'user', content: userMsg }],
   });
   if (response.stop_reason === 'refusal') {
     throw Object.assign(new Error('The AI declined to analyse this request.'), { status: 422 });
@@ -100,10 +112,35 @@ async function analyze(input, notes) {
   return { analysis: response.parsed_output, model: response.model, usage: response.usage };
 }
 
+// OpenRouter: ask for JSON matching the schema in the prompt, then validate it here with zod.
+async function analyzeViaOpenRouter(userMsg) {
+  const schema = JSON.stringify(z.toJSONSchema(Analysis));
+  const response = await getClient().messages.create({
+    model: MODEL,
+    max_tokens: 16000,
+    system: `${SYSTEM}\n\nAnswer with one JSON object only (no markdown, no text around it) that matches this JSON Schema:\n${schema}`,
+    messages: [{ role: 'user', content: userMsg }],
+  });
+  if (response.stop_reason === 'refusal') {
+    throw Object.assign(new Error('The AI declined to analyse this request.'), { status: 422 });
+  }
+  if (response.stop_reason === 'max_tokens') {
+    throw Object.assign(new Error('The AI answer was incomplete. Please try again.'), { status: 502 });
+  }
+  const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  const start = text.indexOf('{'); const end = text.lastIndexOf('}');
+  let json = null;
+  try { json = JSON.parse(text.slice(start, end + 1)); } catch { /* handled below */ }
+  const parsed = Analysis.safeParse(json);
+  if (!parsed.success) throw Object.assign(new Error('The AI answer was not in the expected format. Please try again.'), { status: 502 });
+  return { analysis: parsed.data, model: response.model || MODEL, usage: response.usage };
+}
+
 function errorStatus(err) {
-  if (err instanceof Anthropic.AuthenticationError) return [401, 'The API key in .env was rejected. Check ANTHROPIC_API_KEY.'];
+  if (err instanceof Anthropic.AuthenticationError) return [401, `The API key in .env was rejected by ${PROVIDER === 'openrouter' ? 'OpenRouter. Check OPENROUTER_API_KEY' : 'Anthropic. Check ANTHROPIC_API_KEY'}.`];
   if (err instanceof Anthropic.RateLimitError) return [429, 'Rate limited by the API. Wait a moment and try again.'];
   if (err instanceof Anthropic.BadRequestError) return [400, `Bad request: ${err.message}`];
+  if (err instanceof Anthropic.APIError && err.status === 402) return [402, 'No credits left on the API account. Top up at openrouter.ai/settings/credits (or your Anthropic console).'];
   if (err instanceof Anthropic.APIError) return [502, `API error ${err.status}: ${err.message}`];
   if (err instanceof Anthropic.APIConnectionError) return [503, 'Could not reach the API (offline?).'];
   return [err.status || 500, err.message || 'Unexpected error'];
@@ -233,10 +270,10 @@ function readBody(req, limit = 200_000) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
-  if (url.pathname === '/api/status') return sendJson(res, 200, { ai: hasKey(), model: MODEL });
+  if (url.pathname === '/api/status') return sendJson(res, 200, { ai: hasKey(), model: MODEL, provider: PROVIDER });
 
   if (url.pathname === '/api/analyze' && req.method === 'POST') {
-    if (!hasKey()) return sendJson(res, 400, { error: 'No API key yet. Add ANTHROPIC_API_KEY to the .env file and restart the server.' });
+    if (!hasKey()) return sendJson(res, 400, { error: 'No API key yet. Add OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) to the .env file and restart the server.' });
     try {
       const { input, notes } = JSON.parse(await readBody(req));
       return sendJson(res, 200, await analyze(input, typeof notes === 'string' ? notes.slice(0, 8000) : ''));
@@ -273,5 +310,5 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Calculator running at http://localhost:${PORT}`);
-  console.log(hasKey() ? `AI analysis enabled (${MODEL}).` : 'AI analysis disabled: add ANTHROPIC_API_KEY to .env and restart.');
+  console.log(hasKey() ? `AI analysis enabled (${MODEL} via ${PROVIDER}).` : 'AI analysis disabled: add OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) to .env and restart.');
 });

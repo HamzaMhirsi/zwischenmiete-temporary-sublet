@@ -20,27 +20,62 @@ It is built as **rules as code**: every price, cost and legal rule is a named ru
 
 ## Run it
 
-Requires Node.js 20.12 or newer.
+### 1. Install (once)
+
+You need [Node.js](https://nodejs.org) 20.12 or newer (check with `node -v`).
 
 ```bash
 git clone https://github.com/HamzaMhirsi/zwischenmiete-temporary-sublet.git
 cd zwischenmiete-temporary-sublet
 npm install
-cp .env.example .env   # then paste your key after ANTHROPIC_API_KEY=
+```
+
+### 2. Add your AI key (once)
+
+The calculator works without a key; the key only turns on the **Analyse with AI** button.
+
+1. Create a key at <https://openrouter.ai/settings/keys> (it starts with `sk-or-`) and add some credits at <https://openrouter.ai/settings/credits>.
+2. Copy the template and open it:
+   ```bash
+   cp .env.example .env
+   ```
+3. Paste the key after the `=` sign and save:
+   ```
+   OPENROUTER_API_KEY=sk-or-v1-...
+   ```
+
+Optional settings in `.env`:
+
+| Variable | What it does |
+|---|---|
+| `OPENROUTER_MODEL` | Model to use. Default `anthropic/claude-opus-5.5`. `anthropic/claude-sonnet-5.5` is about half the price. |
+| `ANTHROPIC_API_KEY` | Use an Anthropic key (`sk-ant-…`, from <https://console.anthropic.com/settings/keys>) instead of OpenRouter. |
+| `PORT` | Server port. Default `8765`. |
+
+The key stays on your computer: the browser only talks to your local server, and `.env` is git-ignored, so it is never pushed to GitHub. Each analysis is one paid call (a few cents with Opus).
+
+### 3. Start the server (every time)
+
+```bash
 npm start
 ```
 
-Then open <http://localhost:8765>. Your inputs are saved in the browser. **Reset** clears them.
+Then open <http://localhost:8765>. The terminal prints `AI analysis enabled (anthropic/claude-opus-5.5 via openrouter)` if the key was found.
 
-### AI analysis
+- **Stop the server:** press `Ctrl + C` in that terminal.
+- **Changed `.env`?** Stop and start the server again; the key is only read at startup.
+- **Port already in use?** Another copy is still running. Close it, or start on another port with `PORT=8766 npm start`.
 
-Get an API key at <https://console.anthropic.com/settings/keys> and put it in `.env`:
+Your form inputs are saved in the browser. **Reset** clears them.
 
-```
-ANTHROPIC_API_KEY=sk-ant-...
-```
+### AI errors
 
-Restart the server after changing `.env`. The key stays on the server: the browser only calls `/api/analyze` on your own machine, and `.env` is git-ignored. Each analysis is one paid API call to `claude-opus-5-5`. Without a key, the calculator still works and the AI button is disabled.
+| Message | Fix |
+|---|---|
+| AI is off: add your key | No key in `.env`, or the server was not restarted after adding it |
+| Key was rejected | Typo in the key, or the key was deleted on OpenRouter |
+| No credits left | Top up at <https://openrouter.ai/settings/credits> |
+| Answer was not in the expected format | Click **Analyse with AI** again |
 
 ## Saved apartments (the local database)
 

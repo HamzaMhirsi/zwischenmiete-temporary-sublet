@@ -381,7 +381,7 @@
       btnAnalyze.disabled = !s.ai;
       aiMessage(s.ai
         ? `Ready. Claude reviews your inputs and the calculated results, checks for unrealistic numbers, and flags risks. Each analysis is a paid API call.`
-        : 'AI is off: add your <code>ANTHROPIC_API_KEY</code> to the <code>.env</code> file, then restart the server (<code>npm start</code>).');
+        : 'AI is off: add your <code>OPENROUTER_API_KEY</code> (or <code>ANTHROPIC_API_KEY</code>) to the <code>.env</code> file, then restart the server (<code>npm start</code>).');
     } catch (e) {
       btnAnalyze.disabled = true;
       aiMessage('AI needs the local server: run <code>npm start</code> and open http://localhost:8765.');
