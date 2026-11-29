@@ -1,0 +1,61 @@
+// Run with: node --test tests/
+const test = require('node:test');
+const assert = require('node:assert');
+const R = require('../js/rules.js');
+
+const base = {
+  sizeM2: 80, kitchenM2: 8, coldRent: 1000, serviceCharges: 200, heating: 100,
+  deposit: 3000, agentFee: 0, takeoverFee: 0, otherSetup: 0,
+  apartmentFurnished: false, kitchenFurnished: false, furnitureSource: 'kleinanzeigen',
+  renovationLevel: 'light', mode: 'rooms',
+  rooms: [{ m2: 14 }, { m2: 14 }, { m2: 14 }],
+  manualDistanceKm: 3, setupMonths: 1, occupancyPct: 100, years: 3,
+  electricity: 90, internet: 40, payRundfunk: true, insurance: 15, cleaning: 0, otherMonthly: 0,
+  platformFeePct: 0, maintenancePct: 0, replacementPctYear: 0, taxPct: 0,
+  subletGrowthPct: 0, leaseGrowthPct: 0, costInflationPct: 0,
+};
+
+test('distance Alexanderplatz → Brandenburger Tor ≈ 2.3 km', () => {
+  const d = R.distanceKm(R.PARAMS.center, { lat: 52.5163, lon: 13.3777 });
+  assert.ok(d > 2.2 && d < 2.6, d);
+});
+
+test('zones by distance', () => {
+  assert.strictEqual(R.zoneFor(3).id, 'A');
+  assert.strictEqual(R.zoneFor(7).id, 'B');
+  assert.strictEqual(R.zoneFor(10).id, 'C');
+  assert.strictEqual(R.zoneFor(30).id, 'D');
+});
+
+test('room rent scales with size', () => {
+  const z = R.zoneFor(3);
+  assert.strictEqual(R.estimateRoomRent(z, 14), 760);
+  assert.strictEqual(R.estimateRoomRent(z, 16), 790);
+});
+
+test('first month is empty, deposit counted in upfront', () => {
+  const r = R.calculate(base);
+  assert.strictEqual(r.months[0].income, 0);
+  assert.ok(r.months[1].income > 0);
+  assert.strictEqual(r.upfront.deposit, 3000);
+  assert.strictEqual(r.upfront.setupRent, 1300);
+  assert.strictEqual(r.income.grossMonthlyIncome, 760 * 3);
+});
+
+test('kitchen already furnished costs nothing', () => {
+  const r = R.calculate({ ...base, kitchenFurnished: true });
+  assert.strictEqual(r.upfront.kitchen, 0);
+});
+
+test('cumulative cash equals sum of monthly cash', () => {
+  const r = R.calculate(base);
+  const total = r.months.reduce((a, m) => a + m.cash, 0);
+  assert.ok(Math.abs(total - r.months.at(-1).cumulative) < 1e-6);
+  // monthly profit: 2280 income − 1300 rent − 90 − 40 − 18.36 − 15
+  assert.ok(Math.abs(r.stabilisedMonthly.profit - 816.64) < 0.01);
+});
+
+test('deposit above 3 cold rents triggers warning', () => {
+  const r = R.calculate({ ...base, deposit: 5000 });
+  assert.ok(r.warnings.some((w) => w.text.includes('§551')));
+});
