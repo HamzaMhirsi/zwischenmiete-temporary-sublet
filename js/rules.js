@@ -61,6 +61,52 @@
 
     // Depreciation of furniture for the residual-value estimate.
     furnitureLifetimeYears: 5,
+
+    // Break-even goal: months until cumulative cash (deposit counted as recoverable)
+    // turns positive. Shorter if the kitchen is already there.
+    breakEvenTargetMonths: { withKitchen: 6, withoutKitchen: 9 },
+
+    // Spending list categories → which upfront bucket they replace.
+    spendingCategories: {
+      bedroom:    { label: 'Bedroom furniture', bucket: 'furnishing' },
+      common:     { label: 'Living / common area', bucket: 'furnishing' },
+      kitchen:    { label: 'Kitchen', bucket: 'kitchen' },
+      renovation: { label: 'Renovation', bucket: 'renovation' },
+      transport:  { label: 'Transport', bucket: 'other' },
+      other:      { label: 'Other', bucket: 'other' },
+    },
+
+    // Starting shopping list (unit prices by furniture source). Edit freely.
+    spendingTemplate: {
+      bedroom: [
+        ['Bed frame', 1, { new: 150, mix: 90, kleinanzeigen: 40 }],
+        ['Mattress (buy new)', 1, { new: 200, mix: 180, kleinanzeigen: 150 }],
+        ['Wardrobe', 1, { new: 180, mix: 100, kleinanzeigen: 50 }],
+        ['Desk', 1, { new: 80, mix: 50, kleinanzeigen: 25 }],
+        ['Desk chair', 1, { new: 60, mix: 35, kleinanzeigen: 15 }],
+        ['Lamps', 2, { new: 20, mix: 15, kleinanzeigen: 5 }],
+        ['Curtains', 1, { new: 30, mix: 25, kleinanzeigen: 15 }],
+        ['Bedding & pillows (new)', 1, { new: 60, mix: 60, kleinanzeigen: 60 }],
+      ],
+      common: [
+        ['Sofa', 1, { new: 400, mix: 200, kleinanzeigen: 80 }],
+        ['Dining table', 1, { new: 150, mix: 80, kleinanzeigen: 30 }],
+        ['Chairs', 4, { new: 40, mix: 20, kleinanzeigen: 8 }],
+        ['Shelf / shoe rack', 1, { new: 40, mix: 25, kleinanzeigen: 10 }],
+        ['Washing machine', 1, { new: 350, mix: 250, kleinanzeigen: 120 }],
+      ],
+      kitchenFull: [
+        ['Kitchen units + worktop', 1, { new: 1200, mix: 700, kleinanzeigen: 300 }],
+        ['Stove with oven', 1, { new: 450, mix: 300, kleinanzeigen: 120 }],
+        ['Fridge', 1, { new: 350, mix: 250, kleinanzeigen: 100 }],
+        ['Installation (electrician / plumber)', 1, { new: 300, mix: 300, kleinanzeigen: 300 }],
+      ],
+      kitchenBasics: [
+        ['Dishes, pots & cutlery', 1, { new: 120, mix: 80, kleinanzeigen: 40 }],
+        ['Kettle, toaster, microwave', 1, { new: 80, mix: 50, kleinanzeigen: 20 }],
+      ],
+      vanPerTripKleinanzeigen: 60, // van rental per pickup trip
+    },
   };
 
   // ---------------------------------------------------------------------------
@@ -145,6 +191,63 @@
 
   /** R7 — Rent increase factor in a given year index (0 = first year). */
   const growth = (pct, yearIdx) => Math.pow(1 + pct / 100, yearIdx);
+
+  /** R11 — Itemized spending list. Cost = qty × unit price unless found for free; transport always counts. */
+  function itemizedSpending(items, params = PARAMS) {
+    const buckets = {};
+    ['furnishing', 'kitchen', 'renovation', 'other'].forEach((b) => { buckets[b] = { count: 0, goods: 0, transport: 0, total: 0, savedFree: 0 }; });
+    const byCategory = {};
+    (items || []).forEach((it) => {
+      const cat = params.spendingCategories[it.category] ? it.category : 'other';
+      const b = buckets[params.spendingCategories[cat].bucket];
+      const value = num(it.qty, 1) * num(it.unitPrice);
+      const free = it.free === true || it.free === 'true' || it.free === 'yes';
+      const goods = free ? 0 : value;
+      const transport = num(it.transport);
+      b.count++; b.goods += goods; b.transport += transport; b.total += goods + transport;
+      if (free) b.savedFree += value;
+      byCategory[cat] = (byCategory[cat] || 0) + goods + transport;
+    });
+    const all = Object.values(buckets);
+    return {
+      buckets, byCategory,
+      count: sum(all.map((b) => b.count)),
+      total: Math.round(sum(all.map((b) => b.total))),
+      transport: Math.round(sum(all.map((b) => b.transport))),
+      savedFree: Math.round(sum(all.map((b) => b.savedFree))),
+    };
+  }
+
+  /** R12 — Starting shopping list generated from the apartment and furniture source. */
+  function generateSpendingTemplate(input, params = PARAMS) {
+    const src = params.furnishingSources[input.furnitureSource] ? input.furnitureSource : 'kleinanzeigen';
+    const t = params.spendingTemplate;
+    const items = [];
+    const add = (category, room, [item, qty, prices]) => items.push({ category, room, item, qty, unitPrice: prices[src], free: false, transport: 0, status: 'planned', link: '', notes: '' });
+    const rooms = (input.rooms || []).length ? input.rooms : [{ name: 'Room 1' }];
+    if (!input.apartmentFurnished) {
+      rooms.forEach((r, i) => t.bedroom.forEach((row) => add('bedroom', r.name || `Room ${i + 1}`, row)));
+      t.common.forEach((row) => add('common', 'Common', row));
+    } else {
+      rooms.forEach((r, i) => add('bedroom', r.name || `Room ${i + 1}`, t.bedroom.find((x) => x[0].startsWith('Bedding'))));
+    }
+    if (!input.kitchenFurnished) t.kitchenFull.forEach((row) => add('kitchen', 'Kitchen', row));
+    t.kitchenBasics.forEach((row) => add('kitchen', 'Kitchen', row));
+    const size = num(input.sizeM2);
+    if (input.renovationLevel === 'light' || input.renovationLevel === 'heavy') {
+      add('renovation', 'All', ['Paint, rollers, filler', 1, { new: Math.round(size * 3), mix: Math.round(size * 3), kleinanzeigen: Math.round(size * 3) }]);
+    }
+    if (input.renovationLevel === 'heavy') {
+      const floor = Math.round(size * 0.8);
+      add('renovation', 'All', [`Flooring laminate/vinyl (${floor} m²)`, floor, { new: 18, mix: 15, kleinanzeigen: 12 }]);
+      add('renovation', 'All', ['Underlay, skirting, tools', 1, { new: Math.round(size * 4), mix: Math.round(size * 4), kleinanzeigen: Math.round(size * 4) }]);
+    }
+    if (src !== 'new') {
+      const trips = rooms.length + 1;
+      add('transport', 'All', [`Van rental for pickups (${trips} trips)`, trips, { mix: t.vanPerTripKleinanzeigen, kleinanzeigen: t.vanPerTripKleinanzeigen, new: 0 }]);
+    }
+    return items;
+  }
 
   /** R8 — Linear furniture residual value after `months`. */
   function furnitureResidual(value, months, params = PARAMS) {
@@ -241,14 +344,24 @@
     const setupRent = warmRent * setupMonths;
     log('R9 Setup period', `${setupMonths} month(s) empty for setup: you pay warm rent €${warmRent} × ${setupMonths} = €${setupRent} with no income.`);
 
+    // R11: a bucket with items in the spending list replaces its €/m² estimate.
+    const spend = itemizedSpending(input.spending, params);
+    const B = spend.buckets;
+    const estimates = { furnishing: furn.total - furn.kitchen, kitchen: furn.kitchen, renovation: reno.total, other: otherSetup };
+    const pick = (k) => (B[k].count ? Math.round(B[k].total) : estimates[k]);
     const upfront = {
       deposit, agentFee, takeoverFee,
-      furnishing: furn.total - furn.kitchen,
-      kitchen: furn.kitchen,
-      renovation: reno.total,
-      other: otherSetup,
+      furnishing: pick('furnishing'),
+      kitchen: pick('kitchen'),
+      renovation: pick('renovation'),
+      other: pick('other'),
       setupRent,
     };
+    const sources = Object.fromEntries(Object.keys(estimates).map((k) => [k, B[k].count ? 'list' : 'estimate']));
+    if (spend.count) {
+      log('R11 Spending list', `${spend.count} items in the spending list = €${spend.total} (incl. €${spend.transport} transport; €${spend.savedFree} saved with free finds). ` +
+        Object.keys(estimates).map((k) => `${k}: ${sources[k] === 'list' ? `list €${upfront[k]}` : `estimate €${estimates[k]}`}`).join(', ') + '.');
+    }
     upfront.totalCash = sum(Object.values(upfront));
     upfront.nonRecoverable = upfront.totalCash - deposit;
 
@@ -266,7 +379,7 @@
       platform: num(input.platformFeePct) / 100,
       maintenance: num(input.maintenancePct) / 100,
     };
-    const furnitureValue = furn.total;
+    const furnitureValue = upfront.furnishing + upfront.kitchen;
     const costInflation = num(input.costInflationPct, 2);
     const replacementMonthly = (furnitureValue * num(input.replacementPctYear) / 100) / 12;
 
@@ -319,6 +432,27 @@
     log('R8 Exit value', `Exit value = cumulative cash + deposit returned + furniture residual value (linear over ${params.furnitureLifetimeYears} years).`);
     if (taxRate > 0) log('R10 Tax', `Tax ${num(input.taxPct)}% on positive yearly profit after furniture depreciation (${params.furnitureLifetimeYears} years) and first-year deductible setup costs. This is a simplification, ask a Steuerberater.`);
 
+    // R13 — Break-even target: 6 months with a kitchen, 9 without (deposit counted as recoverable).
+    const targetMonths = Math.min(months.length, Math.max(1, Math.round(num(input.targetMonths,
+      input.kitchenFurnished ? params.breakEvenTargetMonths.withKitchen : params.breakEvenTargetMonths.withoutKitchen))));
+    const atTarget = months[targetMonths - 1].cumulative + deposit;
+    const gap = Math.max(0, -atTarget);
+    const rentingMonths = Math.max(1, targetMonths - setupMonths);
+    const target = {
+      months: targetMonths,
+      met: atTarget >= 0,
+      positionAtTarget: Math.round(atTarget),
+      gap: Math.round(gap),
+      // Either cut one-off spending by `gap`, or raise rent per month by this much:
+      extraRentPerMonth: Math.ceil(gap / rentingMonths / Math.max(occupancy, 0.01) / Math.max(0.01, 1 - pctCosts.platform - pctCosts.maintenance)),
+      maxSpendingForTarget: Math.round(upfront.furnishing + upfront.kitchen + upfront.renovation + upfront.other + upfront.agentFee + upfront.takeoverFee - gap),
+    };
+    log('R13 Break-even target', `Goal: break even within ${targetMonths} months (${input.kitchenFurnished ? 'kitchen already there' : 'kitchen must be bought'}). ` +
+      `Position after month ${targetMonths} (deposit counted): €${target.positionAtTarget} → ${target.met ? 'goal met' : `€${target.gap} short: cut spending to €${target.maxSpendingForTarget} or raise rent by €${target.extraRentPerMonth}/month`}.`);
+    if (!target.met) {
+      warnings.push({ level: 'warn', text: `Break-even goal of ${targetMonths} months missed by €${target.gap}. Cut one-off spending to €${target.maxSpendingForTarget} (incl. fees), or raise total rent by about €${target.extraRentPerMonth}/month.` });
+    }
+
     const stabilisedMonthly = {
       income: grossMonthlyIncome * occupancy,
       costs: warmRent + opex.electricity + opex.internet + opex.rundfunk + opex.insurance + opex.cleaning + opex.other +
@@ -364,14 +498,15 @@
       upfront,
       opex, pctCosts, replacementMonthly,
       stabilisedMonthly,
-      breakEvenMonth, cashBreakEvenMonth,
+      breakEvenMonth, cashBreakEvenMonth, target,
+      spending: { ...spend, estimates, sources },
       months, yearly,
       legal: { legalCap: Math.round(legalCap), mietspiegel },
       warnings, trace,
     };
   }
 
-  const api = { PARAMS, calculate, distanceKm, zoneFor, estimateRoomRent, estimateApartmentRent, furnishingCost, renovationCost, furnitureResidual };
+  const api = { PARAMS, calculate, itemizedSpending, generateSpendingTemplate, distanceKm, zoneFor, estimateRoomRent, estimateApartmentRent, furnishingCost, renovationCost, furnitureResidual };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Rules = api;
 })(typeof window !== 'undefined' ? window : globalThis);

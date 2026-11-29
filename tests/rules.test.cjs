@@ -59,3 +59,27 @@ test('deposit above 3 cold rents triggers warning', () => {
   const r = R.calculate({ ...base, deposit: 5000 });
   assert.ok(r.warnings.some((w) => w.text.includes('§551')));
 });
+
+test('break-even target is 6 months with kitchen, 9 without', () => {
+  assert.strictEqual(R.calculate({ ...base, kitchenFurnished: true }).target.months, 6);
+  assert.strictEqual(R.calculate({ ...base, kitchenFurnished: false }).target.months, 9);
+});
+
+test('spending list: free items cost nothing, transport always counts, bucket overrides estimate', () => {
+  const spending = [
+    { category: 'bedroom', item: 'Bed', qty: 1, unitPrice: 100, free: true, transport: 20 },
+    { category: 'bedroom', item: 'Desk', qty: 2, unitPrice: 30, free: false, transport: 0 },
+  ];
+  const r = R.calculate({ ...base, spending });
+  assert.strictEqual(r.upfront.furnishing, 20 + 60);
+  assert.strictEqual(r.spending.savedFree, 100);
+  assert.strictEqual(r.spending.sources.furnishing, 'list');
+  assert.strictEqual(r.spending.sources.kitchen, 'estimate');
+});
+
+test('target gap closes when spending is cut by the gap', () => {
+  const r = R.calculate({ ...base, kitchenFurnished: true, deposit: 0, otherSetup: 20000 });
+  assert.ok(!r.target.met && r.target.gap > 0);
+  const r2 = R.calculate({ ...base, kitchenFurnished: true, deposit: 0, otherSetup: 20000 - r.target.gap });
+  assert.ok(r2.target.met, r2.target.positionAtTarget);
+});

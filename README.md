@@ -12,6 +12,9 @@ It is built as **rules as code**: every price, cost and legal rule is a named ru
 - **Setup period.** The first month(s) are empty while you get the place ready: you pay rent and earn nothing. The deposit (Kaution), agent fee, Ablöse, renovation and furniture all count as upfront costs.
 - **Multi-year projection:** occupancy, yearly price increases on both your lease and the sublet, running costs, a repairs reserve, a furniture replacement reserve, and optional tax.
 - **Results:** upfront cash, monthly profit, year 1 result, break-even month, value after N years (cash + deposit back + furniture value), a cumulative cash chart, a year-by-year table and a CSV export.
+- **Break-even goal:** break even within **6 months if the kitchen is already there, 9 months if you have to buy one** (deposit counted as money you get back). If you miss it, the page shows how much you're short, the most you can spend, or how much more rent you'd need. You can change the goal in section 7.
+- **Spending list:** every purchase with category, room, quantity, price, transport cost, status (planned / found / bought) and a Kleinanzeigen link. Tick **Free** when you find something for free: it then costs nothing (only transport), and the page shows how much free finds saved you. Each part with items (furniture, kitchen, renovation, other) replaces its €/m² estimate. "Fill with starter list" adds a typical shopping list for the apartment.
+- **Saved apartments as folders:** give each apartment you research a name and click **Save**. It becomes a folder you can share (see below).
 - **AI analysis (Claude):** one click sends your inputs and the calculated results to Claude, which checks for unrealistic numbers, flags risks (including German rental law), gives a go / caution / no-go verdict and its own realistic monthly profit. You can add listing text as extra context.
 - **Legal checks:** landlord's sublet permission (§540 BGB), deposit cap (§551 BGB), a rough **Mietpreisbremse** limit for your subtenants, and Zweckentfremdungsverbot for short-term rentals.
 
@@ -39,6 +42,24 @@ ANTHROPIC_API_KEY=sk-ant-...
 
 Restart the server after changing `.env`. The key stays on the server: the browser only calls `/api/analyze` on your own machine, and `.env` is git-ignored. Each analysis is one paid API call to `claude-opus-5-5`. Without a key, the calculator still works and the AI button is disabled.
 
+## Saved apartments (the local database)
+
+Everything is stored as plain files you can open in Excel, Numbers or Google Sheets, zip up, or put in a shared Drive/Dropbox folder:
+
+```
+data/
+├── apartments.csv                     ← overview of all apartments (one row each)
+└── apartments/
+    └── buckow-deutsche-wohnen-77m2/   ← one folder per apartment
+        ├── apartment.json             ← all inputs, notes, last AI analysis
+        ├── spending.csv               ← the spending list (edit it by hand if you like)
+        └── projection.csv             ← month-by-month cash projection
+```
+
+- `apartments.csv` is rebuilt on every save: address, rent, upfront cash, spending total, savings from free finds, monthly profit, break-even month, whether the goal is met, AI verdict.
+- You can edit `spending.csv` directly (columns: `category, room, item, qty, unit_price_eur, free, transport_eur, total_eur, status, link, notes`; `free` is `yes`/`no`). Reopen the apartment on the page to load your changes.
+- Files use commas. In German Excel, import via *Data → From Text/CSV* if everything lands in one column.
+
 ## Tests
 
 ```bash
@@ -49,7 +70,7 @@ npm test
 
 | File | Purpose |
 |---|---|
-| `server.js` | Local server: serves the page and `POST /api/analyze` (Claude review of inputs + results) |
+| `server.js` | Local server: serves the page, saves/opens apartment folders (`/api/apartments`), and `POST /api/analyze` (Claude review) |
 | `index.html` | The input form, AI panel and results layout |
 | `js/rules.js` | **All rules and default assumptions** (`PARAMS`) plus `calculate()` |
 | `js/app.js` | Display only: reads the form, calls `Rules.calculate`, shows the results and AI analysis |
@@ -70,6 +91,9 @@ npm test
 | R8 Exit value | Cumulative cash + deposit back + furniture residual value (5-year linear) |
 | R9 Setup | First N months: you pay rent, no income |
 | R10 Tax | Optional flat % on profit after furniture depreciation |
+| R11 Spending list | Cost = qty × price unless found free, plus transport; a part with items replaces its €/m² estimate |
+| R12 Starter list | Typical shopping list from rooms, kitchen, renovation level and furniture source |
+| R13 Break-even goal | 6 months with kitchen, 9 without; shows the gap, max spending, or extra rent needed |
 | L1–L4 Legal | Sublet permission, deposit cap, Mietpreisbremse estimate, Zweckentfremdung |
 
 To change an assumption (for example room prices in a zone, or Kleinanzeigen €/m²), edit `PARAMS` at the top of `js/rules.js`.

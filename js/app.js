@@ -10,22 +10,31 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   let rooms = [];
+  let spending = [];
   let last = null;
+  let lastAnalysis = null;
+  let currentApt = '';
 
-  // ---------- persistence ----------
+  // ---------- persistence (browser draft; apartments are saved as folders by the server) ----------
   function save() {
-    try { localStorage.setItem(STORE, JSON.stringify({ fields: readFields(), rooms })); } catch (e) { /* ignore */ }
+    try { localStorage.setItem(STORE, JSON.stringify({ fields: readFields(), rooms, spending, currentApt, aptName: document.getElementById('aptName').value })); } catch (e) { /* ignore */ }
+  }
+  function applyFields(fields) {
+    Object.entries(fields || {}).forEach(([k, v]) => {
+      const el = form.elements[k];
+      if (!el) return;
+      if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+    });
   }
   function load() {
     try {
       const s = JSON.parse(localStorage.getItem(STORE) || 'null');
       if (!s) return;
-      Object.entries(s.fields || {}).forEach(([k, v]) => {
-        const el = form.elements[k];
-        if (!el) return;
-        if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
-      });
+      applyFields(s.fields);
       rooms = s.rooms || [];
+      spending = s.spending || [];
+      currentApt = s.currentApt || '';
+      document.getElementById('aptName').value = s.aptName || '';
     } catch (e) { /* ignore */ }
   }
 
@@ -56,6 +65,124 @@
     if (!m) return;
     rooms[+m[2]][m[1]] = e.target.value;
     update();
+  });
+
+  // ---------- spending list ----------
+  const spBody = document.getElementById('spBody');
+  const spSummary = document.getElementById('spSummary');
+  const CATS = Rules.PARAMS.spendingCategories;
+  const STATUSES = ['planned', 'found', 'bought'];
+
+  function spRow(it, i) {
+    const opts = (list, val) => list.map(([v, l]) => `<option value="${v}"${v === val ? ' selected' : ''}>${l}</option>`).join('');
+    const total = (it.free ? 0 : (+it.qty || 0) * (+it.unitPrice || 0)) + (+it.transport || 0);
+    return `<tr data-i="${i}" class="${it.free ? 'is-free' : ''}">
+      <td><select data-k="category" aria-label="Category">${opts(Object.entries(CATS).map(([k, c]) => [k, c.label]), it.category)}</select></td>
+      <td><input data-k="room" value="${esc(it.room || '')}" aria-label="Room" size="8"></td>
+      <td><input data-k="item" value="${esc(it.item || '')}" aria-label="Item" size="18"></td>
+      <td class="qty"><input data-k="qty" type="number" min="0" step="1" value="${esc(it.qty ?? 1)}" aria-label="Quantity"></td>
+      <td class="num-c"><input data-k="unitPrice" type="number" min="0" step="1" value="${esc(it.unitPrice ?? 0)}" aria-label="Price each"></td>
+      <td><input data-k="free" type="checkbox" ${it.free ? 'checked' : ''} aria-label="Found for free"></td>
+      <td class="num-c"><input data-k="transport" type="number" min="0" step="1" value="${esc(it.transport ?? 0)}" aria-label="Transport cost"></td>
+      <td><select data-k="status" aria-label="Status">${opts(STATUSES.map((x) => [x, x]), it.status)}</select></td>
+      <td><input data-k="link" value="${esc(it.link || '')}" placeholder="kleinanzeigen.de/…" aria-label="Link or notes" size="14"></td>
+      <td class="tot">${fmt(total)}</td>
+      <td><button type="button" class="del" data-del="${i}" aria-label="Delete item">✕</button></td>
+    </tr>`;
+  }
+  function renderSpending() {
+    spBody.innerHTML = spending.length ? spending.map(spRow).join('') : '<tr><td colspan="11" class="hint">No items yet: the €/m² estimates are used. Click "Fill with starter list" to begin.</td></tr>';
+  }
+  function renderSpendingSummary(r) {
+    const s = r.spending;
+    const part = (k, label) => `<div>${label}<b>${fmt(r.upfront[k])}</b><span class="src">${s.sources[k] === 'list' ? 'from list' : `estimate (€/m²)`}</span></div>`;
+    spSummary.innerHTML = part('furnishing', 'Furniture') + part('kitchen', 'Kitchen') + part('renovation', 'Renovation') + part('other', 'Other / transport') +
+      `<div>Transport in list<b>${fmt(s.transport)}</b></div><div>Saved with free finds<b class="good">${fmt(s.savedFree)}</b></div>`;
+  }
+  spBody.addEventListener('input', (e) => {
+    const tr = e.target.closest('tr[data-i]'); const k = e.target.dataset.k;
+    if (!tr || !k) return;
+    const it = spending[+tr.dataset.i];
+    it[k] = e.target.type === 'checkbox' ? e.target.checked : (e.target.type === 'number' ? (e.target.value === '' ? 0 : +e.target.value) : e.target.value);
+    if (k === 'free') tr.classList.toggle('is-free', it.free);
+    tr.querySelector('.tot').textContent = fmt((it.free ? 0 : (+it.qty || 0) * (+it.unitPrice || 0)) + (+it.transport || 0));
+     update();
+  });
+  spBody.addEventListener('click', (e) => {
+    const d = e.target.dataset.del;
+    if (d == null) return;
+    spending.splice(+d, 1); renderSpending(); update();
+  });
+  document.getElementById('btnSpAdd').addEventListener('click', () => {
+    spending.push({ category: 'bedroom', room: '', item: '', qty: 1, unitPrice: 0, free: false, transport: 0, status: 'planned', link: '', notes: '' });
+    renderSpending(); update();
+    spBody.querySelector('tr:last-child input[data-k="item"]')?.focus();
+  });
+  document.getElementById('btnSpTemplate').addEventListener('click', () => {
+    if (spending.length && !confirm('Add the starter list to the existing items?')) return;
+    spending = spending.concat(Rules.generateSpendingTemplate(buildInput()));
+    renderSpending(); update();
+  });
+  document.getElementById('btnSpClear').addEventListener('click', () => {
+    if (!spending.length || !confirm(`Remove all ${spending.length} items from the list?`)) return;
+    spending = []; renderSpending(); update();
+  });
+
+  // ---------- saved apartments (folders under data/apartments/) ----------
+  const aptSelect = document.getElementById('aptSelect');
+  const aptName = document.getElementById('aptName');
+  const aptStatus = document.getElementById('aptStatus');
+  let serverOk = false;
+
+  async function refreshApts() {
+    try {
+      const list = await (await fetch('api/apartments')).json();
+      serverOk = true;
+      aptSelect.innerHTML = '<option value="">— open a saved apartment —</option>' +
+        list.map((a) => `<option value="${esc(a.slug)}"${a.slug === currentApt ? ' selected' : ''}>${esc(a.name)}</option>`).join('');
+    } catch (e) {
+      serverOk = false;
+      aptStatus.textContent = 'Saving needs the local server (npm start).';
+    }
+  }
+  async function openApt(slug) {
+    if (!slug) return;
+    try {
+      const res = await fetch('api/apartments/' + encodeURIComponent(slug));
+      const a = await res.json();
+      if (!res.ok) throw new Error(a.error);
+      form.reset();
+      applyFields(a.fields);
+      rooms = a.rooms || []; spending = a.spending || [];
+      aiNotes.value = a.notes || '';
+      currentApt = a.slug; aptName.value = a.name;
+      syncRooms(); renderSpending(); update();
+      if (a.analysis) { renderAnalysis(a.analysis); aiInputSnapshot = JSON.stringify(buildInput()); }
+      else { lastAnalysis = null; checkAi(); }
+      aptStatus.textContent = `Opened data/apartments/${a.slug} (saved ${new Date(a.savedAt).toLocaleString('de-DE')}).`;
+    } catch (e) { aptStatus.textContent = 'Could not open: ' + e.message; }
+  }
+  async function saveApt() {
+    const name = aptName.value.trim();
+    if (!name) { aptStatus.textContent = 'Type a name for this apartment first.'; aptName.focus(); return; }
+    try {
+      const res = await fetch('api/apartments', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, fields: readFields(), rooms, spending, notes: aiNotes.value, analysis: lastAnalysis }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      currentApt = data.slug;
+      await refreshApts();
+      aptStatus.textContent = `Saved to ${data.folder}/ at ${new Date(data.savedAt).toLocaleTimeString('de-DE')}.`;
+      save();
+    } catch (e) { aptStatus.textContent = 'Could not save: ' + e.message; }
+  }
+  aptSelect.addEventListener('change', () => openApt(aptSelect.value));
+  document.getElementById('btnSaveApt').addEventListener('click', saveApt);
+  aptName.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveApt(); } });
+  document.getElementById('btnNewApt').addEventListener('click', () => {
+    currentApt = ''; aptName.value = ''; aptSelect.value = ''; spending = []; lastAnalysis = null; aiInputSnapshot = null;
+    aiNotes.value = ''; renderSpending(); update(); checkAi();
+    aptStatus.textContent = 'New apartment: fill in the details, give it a name and click Save. (The current inputs are kept as a starting point.)';
   });
 
   // ---------- defaults shown as placeholders ----------
@@ -98,7 +225,7 @@
   // ---------- calculate & render ----------
   function buildInput() {
     const f = readFields();
-    return Object.assign(f, { rooms: rooms.map((r) => ({ name: r.name, m2: r.m2, rent: r.rent })) });
+    return Object.assign(f, { rooms: rooms.map((r) => ({ name: r.name, m2: r.m2, rent: r.rent })), spending });
   }
 
   function update() {
@@ -110,6 +237,7 @@
       if (td) td.textContent = fmt(room.estimate);
     });
     render(r);
+    renderSpendingSummary(r);
     save();
   }
 
@@ -128,10 +256,10 @@
       ['Deposit (Kaution), refundable', r.upfront.deposit],
       ['Agent fee', r.upfront.agentFee],
       ['Furniture takeover (Ablöse)', r.upfront.takeoverFee],
-      ['Furnishing rooms + common areas', r.upfront.furnishing],
-      ['Kitchen', r.upfront.kitchen],
-      ['Renovation', r.upfront.renovation],
-      ['Other one-off', r.upfront.other],
+      [`Furnishing rooms + common areas (${r.spending.sources.furnishing === 'list' ? 'list' : 'estimate'})`, r.upfront.furnishing],
+      [`Kitchen (${r.spending.sources.kitchen === 'list' ? 'list' : 'estimate'})`, r.upfront.kitchen],
+      [`Renovation (${r.spending.sources.renovation === 'list' ? 'list' : 'estimate'})`, r.upfront.renovation],
+      [`Other / transport (${r.spending.sources.other === 'list' ? 'list' : 'estimate'})`, r.upfront.other],
       ['Rent during empty setup months', r.upfront.setupRent],
     ].filter(([, v]) => v);
 
@@ -161,6 +289,9 @@
           ${kpi('Monthly profit (once rented)', fmt(sm.profit), `${fmt(sm.income)} in − ${fmt(sm.costs)} out · margin ${(sm.margin * 100).toFixed(0)}%`, pos(sm.profit))}
           ${kpi('Year 1 result', fmt(y1.net), 'incl. setup costs, deposit paid', pos(y1.net))}
           ${kpi(`Value after ${lastY.year} years`, fmt(lastY.exitValue), 'cash + deposit back + furniture value', pos(lastY.exitValue))}
+          ${kpi(`Goal: break even in ${r.target.months} months`, r.target.met ? 'Goal met ✓' : `${fmt(r.target.gap)} short`,
+            r.target.met ? `${fmt(r.target.positionAtTarget)} ahead after month ${r.target.months}` : `cut spending to ${fmt(r.target.maxSpendingForTarget)} or +${fmt(r.target.extraRentPerMonth)}/month rent`,
+            'target ' + (r.target.met ? 'good' : 'bad'))}
           ${kpi('Break-even', monthLabel(r.breakEvenMonth), `cash only: ${monthLabel(r.cashBreakEvenMonth)}`)}
           ${kpi('Return on money spent', r.upfront.nonRecoverable > 0 ? `${Math.round((lastY.exitValue - r.upfront.deposit) / r.upfront.nonRecoverable * 100)}%` : '–', `net gain ÷ non-refundable setup spend, ${lastY.year} yrs`)}
         </div>
@@ -283,6 +414,7 @@
   }
 
   function renderAnalysis(a) {
+    lastAnalysis = a;
     const label = { go: 'Go', caution: 'Caution', no_go: 'No-go' }[a.verdict];
     const list = (items, fn) => items.length ? `<ul>${items.map(fn).join('')}</ul>` : '<p class="hint">None.</p>';
     aiOut.innerHTML = `
@@ -309,6 +441,7 @@
   // ---------- events ----------
   form.addEventListener('input', markAiStale);
   roomsBody.addEventListener('input', markAiStale);
+  spBody.addEventListener('input', markAiStale);
   form.addEventListener('input', (e) => {
     if (e.target.name === 'roomCount') syncRooms();
     if (e.target.name === 'lat' || e.target.name === 'lon') { /* manual coords */ }
@@ -337,6 +470,8 @@
   // ---------- init ----------
   load();
   syncRooms();
+  renderSpending();
   update();
   checkAi();
+  refreshApts();
 })();

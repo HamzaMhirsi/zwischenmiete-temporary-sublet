@@ -17,6 +17,17 @@
     <button type="button" id="btnReset" class="ghost">Reset</button>
   </div>
 </header>
+<div class="aptbar" id="aptBar">
+  <label>Saved apartments
+    <select id="aptSelect"><option value="">— open a saved apartment —</option></select>
+  </label>
+  <label class="grow">Apartment name (folder)
+    <input id="aptName" placeholder="e.g. Buckow Deutsche Wohnen 77m²">
+  </label>
+  <button type="button" id="btnSaveApt">Save</button>
+  <button type="button" id="btnNewApt" class="ghost">New</button>
+  <span class="hint" id="aptStatus"></span>
+</div>
 
 <main class="layout">
   <form id="form" class="inputs" autocomplete="off">
@@ -71,6 +82,7 @@
 
     <section class="card">
       <h2><span class="n">4</span> Setup &amp; furnishing</h2>
+      <p class="hint">These €/m² rates are used until you add items to the <a href="#spendingCard">spending list</a> below.</p>
       <div class="grid">
         <label>Months empty for setup <input name="setupMonths" type="number" min="0" max="12" value="1"></label>
         <label>Furniture source
@@ -135,6 +147,7 @@
       <h2><span class="n">7</span> Projection</h2>
       <div class="grid">
         <label>Years <input name="years" type="number" min="1" max="30" value="5"></label>
+        <label>Break-even goal (months) <input name="targetMonths" type="number" min="1" max="60" placeholder="6 with kitchen, 9 without"></label>
         <label>Tax on profit % (0 = before tax) <input name="taxPct" type="number" min="0" max="60" value="0"></label>
         <label>Local reference rent €/m² (Mietspiegel) <input name="mietspiegelOverride" type="number" step="0.1" placeholder="zone estimate"></label>
       </div>
@@ -155,6 +168,25 @@
     <div id="results" aria-live="polite"></div>
   </aside>
 </main>
+
+<div class="wide">
+    <section class="card" id="spendingCard">
+      <h2><span class="n">€</span> Spending list</h2>
+      <p class="hint">Write down every purchase. Tick <b>Free</b> when you find it for free on Kleinanzeigen (enter what it would have cost so you can see the savings), and add the transport cost per pickup. Each part with items (furniture, kitchen, renovation, other) replaces the €/m² estimate for that part.</p>
+      <div class="sp-actions">
+        <button type="button" id="btnSpTemplate" class="ghost">Fill with starter list</button>
+        <button type="button" id="btnSpAdd" class="ghost">+ Add item</button>
+        <button type="button" id="btnSpClear" class="ghost">Clear list</button>
+      </div>
+      <div class="scroll">
+        <table class="spend">
+          <thead><tr><th>Category</th><th>Room</th><th>Item</th><th>Qty</th><th>€ each</th><th title="Found for free">Free</th><th>Transport €</th><th>Status</th><th>Link / notes</th><th>Total</th><th></th></tr></thead>
+          <tbody id="spBody"></tbody>
+        </table>
+      </div>
+      <div id="spSummary" class="sp-summary"></div>
+    </section>
+</div>
 
 <footer class="foot">
   Estimates only, not legal or tax advice. Every assumption is in <code>js/rules.js</code>.

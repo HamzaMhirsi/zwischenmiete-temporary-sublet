@@ -52,6 +52,8 @@ Your job, before the numbers are shown as final:
 - Check the inputs for mistakes or unrealistic values (room sizes vs. total size, rents vs. Berlin market for that distance, occupancy, furnishing budgets, missing costs).
 - Judge the business case: is the profit real and robust, what breaks it, how sensitive is it.
 - Take German rental law seriously: landlord permission for subletting (§540/§553 BGB), Mietpreisbremse applying to subtenants (§556d ff. BGB) incl. a reasonable furniture surcharge, deposit cap (§551 BGB), Zweckentfremdungsverbot for short-term rentals. Large-landlord leases (Vonovia, Deutsche Wohnen, etc.) rarely allow commercial subletting.
+- The owners' goal is to break even (cumulative cash with the deposit counted as recoverable) within 6 months if the kitchen is already there, 9 months if they must buy one. Say clearly whether the goal is met and the cheapest ways to reach it (free Kleinanzeigen finds, cheaper items, fewer transport trips, rent level, setup time).
+- If there is an itemized spending list, review it: missing essentials, items that should be bought new (mattresses), prices that look off for Kleinanzeigen.
 - Use any extra listing notes the user provides.
 
 Write in clear, plain English. Use euro amounts. Be direct and specific to these numbers; don't pad. This is not legal or tax advice, but don't repeat that disclaimer.`;
@@ -67,6 +69,8 @@ function compactResult(r) {
     stabilised_month: r.stabilisedMonthly,
     break_even_month_incl_deposit: r.breakEvenMonth,
     break_even_month_cash_only: r.cashBreakEvenMonth,
+    break_even_goal: r.target,
+    spending_list: { items: r.spending.count, total: r.spending.total, transport: r.spending.transport, saved_with_free_finds: r.spending.savedFree, bucket_source: r.spending.sources, per_m2_estimates: r.spending.estimates },
     yearly: r.yearly.map((y) => ({ year: y.year, income: Math.round(y.income), net: Math.round(y.net), cumulative: Math.round(y.cumulative), exit_value: Math.round(y.exitValue) })),
     legal: r.legal,
     warnings: r.warnings.map((w) => `${w.level}: ${w.text}`),
@@ -106,6 +110,107 @@ function errorStatus(err) {
 }
 
 // ---------------------------------------------------------------------------
+// Apartment folders: data/apartments/<folder>/{apartment.json, spending.csv, projection.csv}
+// plus data/apartments.csv as an overview of all saved apartments.
+// ---------------------------------------------------------------------------
+const DATA_DIR = path.join(here, 'data', 'apartments');
+const INDEX_CSV = path.join(here, 'data', 'apartments.csv');
+const SPENDING_COLS = ['category', 'room', 'item', 'qty', 'unit_price_eur', 'free', 'transport_eur', 'total_eur', 'status', 'link', 'notes'];
+
+const slugify = (name) => String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+const validSlug = (s) => /^[a-z0-9][a-z0-9-]{0,59}$/.test(s);
+
+function csvCell(v) {
+  const s = v == null ? '' : String(v);
+  return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+const toCsv = (cols, rows) => [cols.join(','), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(','))].join('\n') + '\n';
+
+function parseCsv(text) {
+  const rows = []; let row = []; let cell = ''; let q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  const [head, ...body] = rows.filter((r) => r.some((c) => c.trim() !== ''));
+  return head ? body.map((r) => Object.fromEntries(head.map((h, i) => [h.trim(), r[i] ?? '']))) : [];
+}
+
+const spendingToRows = (items) => (items || []).map((it) => {
+  const free = it.free === true;
+  const qty = Number(it.qty) || 0; const price = Number(it.unitPrice) || 0; const transport = Number(it.transport) || 0;
+  return { category: it.category, room: it.room, item: it.item, qty, unit_price_eur: price, free: free ? 'yes' : 'no',
+    transport_eur: transport, total_eur: (free ? 0 : qty * price) + transport, status: it.status, link: it.link, notes: it.notes };
+});
+const rowsToSpending = (rows) => rows.map((r) => ({
+  category: r.category || 'other', room: r.room || '', item: r.item || '', qty: Number(r.qty) || 1,
+  unitPrice: Number(String(r.unit_price_eur).replace(',', '.')) || 0, free: /^(yes|true|1|ja|x)$/i.test(String(r.free).trim()),
+  transport: Number(String(r.transport_eur).replace(',', '.')) || 0, status: r.status || 'planned', link: r.link || '', notes: r.notes || '',
+}));
+
+function readApartment(slug) {
+  const dir = path.join(DATA_DIR, slug);
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, 'apartment.json'), 'utf8'));
+  let spending = meta.spending || [];
+  try { spending = rowsToSpending(parseCsv(fs.readFileSync(path.join(dir, 'spending.csv'), 'utf8'))); } catch { /* no csv */ }
+  return { ...meta, spending };
+}
+
+function listApartments() {
+  if (!fs.existsSync(DATA_DIR)) return [];
+  return fs.readdirSync(DATA_DIR, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && validSlug(d.name) && fs.existsSync(path.join(DATA_DIR, d.name, 'apartment.json')))
+    .map((d) => { try { return readApartment(d.name); } catch { return null; } })
+    .filter(Boolean)
+    .sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)));
+}
+
+function rebuildIndex() {
+  const rows = listApartments().map((a) => {
+    const input = { ...a.fields, rooms: a.rooms, spending: a.spending };
+    const r = Rules.calculate(input);
+    return {
+      name: a.name, folder: `data/apartments/${a.slug}`, address: a.fields.address, size_m2: a.fields.sizeM2,
+      rooms: (a.rooms || []).length, warm_rent_eur: r.opex.warmRent, kitchen_there: a.fields.kitchenFurnished ? 'yes' : 'no',
+      upfront_cash_eur: Math.round(r.upfront.totalCash), spending_list_eur: r.spending.total, saved_free_eur: r.spending.savedFree,
+      monthly_profit_eur: Math.round(r.stabilisedMonthly.profit), break_even_month: r.breakEvenMonth ?? 'never',
+      target_months: r.target.months, target_met: r.target.met ? 'yes' : 'no', gap_eur: r.target.gap,
+      ai_verdict: a.analysis?.verdict ?? '', saved_at: a.savedAt,
+    };
+  });
+  const cols = ['name', 'folder', 'address', 'size_m2', 'rooms', 'warm_rent_eur', 'kitchen_there', 'upfront_cash_eur', 'spending_list_eur', 'saved_free_eur',
+    'monthly_profit_eur', 'break_even_month', 'target_months', 'target_met', 'gap_eur', 'ai_verdict', 'saved_at'];
+  fs.mkdirSync(path.dirname(INDEX_CSV), { recursive: true });
+  fs.writeFileSync(INDEX_CSV, toCsv(cols, rows));
+}
+
+function saveApartment(body) {
+  const name = String(body.name || '').trim().slice(0, 100);
+  const slug = slugify(name);
+  if (!validSlug(slug)) throw Object.assign(new Error('Give the apartment a name (letters or numbers).'), { status: 400 });
+  const dir = path.join(DATA_DIR, slug);
+  fs.mkdirSync(dir, { recursive: true });
+  const fields = body.fields || {}; const rooms = body.rooms || []; const spending = body.spending || [];
+  const meta = { name, slug, savedAt: new Date().toISOString(), fields, rooms, notes: body.notes || '', analysis: body.analysis || null };
+  fs.writeFileSync(path.join(dir, 'apartment.json'), JSON.stringify(meta, null, 2) + '\n');
+  fs.writeFileSync(path.join(dir, 'spending.csv'), toCsv(SPENDING_COLS, spendingToRows(spending)));
+  const r = Rules.calculate({ ...fields, rooms, spending });
+  const pcols = ['month', 'income', 'own_rent', 'running_costs', 'variable_costs', 'one_off', 'cash', 'cumulative'];
+  fs.writeFileSync(path.join(dir, 'projection.csv'), toCsv(pcols, r.months.map((m) => ({
+    month: m.month, income: m.income.toFixed(2), own_rent: m.ownRent.toFixed(2), running_costs: m.fixed.toFixed(2),
+    variable_costs: m.variable.toFixed(2), one_off: m.oneOff.toFixed(2), cash: m.cash.toFixed(2), cumulative: m.cumulative.toFixed(2) }))));
+  rebuildIndex();
+  return { slug, name, savedAt: meta.savedAt, folder: `data/apartments/${slug}` };
+}
+
+// ---------------------------------------------------------------------------
 // HTTP
 // ---------------------------------------------------------------------------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
@@ -140,6 +245,19 @@ const server = http.createServer(async (req, res) => {
       console.error('[analyze]', status, err.message);
       return sendJson(res, status, { error: message });
     }
+  }
+
+  if (url.pathname === '/api/apartments' && req.method === 'GET') {
+    return sendJson(res, 200, listApartments().map((a) => ({ slug: a.slug, name: a.name, savedAt: a.savedAt, address: a.fields?.address || '' })));
+  }
+  if (url.pathname === '/api/apartments' && req.method === 'POST') {
+    try { return sendJson(res, 200, saveApartment(JSON.parse(await readBody(req, 2_000_000)))); }
+    catch (err) { return sendJson(res, err.status || 500, { error: err.message }); }
+  }
+  const m = url.pathname.match(/^\/api\/apartments\/([a-z0-9-]+)$/);
+  if (m && req.method === 'GET') {
+    if (!validSlug(m[1])) return sendJson(res, 400, { error: 'Bad folder name' });
+    try { return sendJson(res, 200, readApartment(m[1])); } catch { return sendJson(res, 404, { error: 'Apartment not found' }); }
   }
 
   // Static files (only the public parts of the project)
