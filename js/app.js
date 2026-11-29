@@ -233,7 +233,82 @@
     </svg>`;
   }
 
+  // ---------- AI analysis (served by server.js; key stays on the server) ----------
+  const aiOut = document.getElementById('aiOut');
+  const aiNotes = document.getElementById('aiNotes');
+  const btnAnalyze = document.getElementById('btnAnalyze');
+  let aiInputSnapshot = null;
+
+  try { aiNotes.value = localStorage.getItem(STORE + '-notes') || ''; } catch (e) { /* ignore */ }
+  aiNotes.addEventListener('input', () => { try { localStorage.setItem(STORE + '-notes', aiNotes.value); } catch (e) { /* ignore */ } });
+
+  function aiMessage(html, cls = 'hint') { aiOut.innerHTML = `<p class="${cls}">${html}</p>`; }
+
+  async function checkAi() {
+    try {
+      const s = await (await fetch('api/status')).json();
+      btnAnalyze.disabled = !s.ai;
+      aiMessage(s.ai
+        ? `Ready. Claude reviews your inputs and the calculated results, checks for unrealistic numbers, and flags risks. Each analysis is a paid API call.`
+        : 'AI is off: add your <code>ANTHROPIC_API_KEY</code> to the <code>.env</code> file, then restart the server (<code>npm start</code>).');
+    } catch (e) {
+      btnAnalyze.disabled = true;
+      aiMessage('AI needs the local server: run <code>npm start</code> and open http://localhost:8765.');
+    }
+  }
+
+  function markAiStale() {
+    if (aiInputSnapshot && aiInputSnapshot !== JSON.stringify(buildInput())) {
+      aiOut.querySelector('.ai-stale')?.removeAttribute('hidden');
+    }
+  }
+
+  async function runAnalysis() {
+    const input = buildInput();
+    btnAnalyze.disabled = true;
+    btnAnalyze.textContent = 'Analysing…';
+    aiMessage('Claude is reviewing the numbers. This can take up to a minute.');
+    try {
+      const res = await fetch('api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ input, notes: aiNotes.value }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+      aiInputSnapshot = JSON.stringify(input);
+      renderAnalysis(data.analysis);
+    } catch (e) {
+      aiMessage(esc(e.message), 'hint bad');
+    } finally {
+      btnAnalyze.disabled = false;
+      btnAnalyze.textContent = 'Analyse with AI';
+    }
+  }
+
+  function renderAnalysis(a) {
+    const label = { go: 'Go', caution: 'Caution', no_go: 'No-go' }[a.verdict];
+    const list = (items, fn) => items.length ? `<ul>${items.map(fn).join('')}</ul>` : '<p class="hint">None.</p>';
+    aiOut.innerHTML = `
+      <p class="hint ai-stale" hidden>You changed inputs since this analysis. Run it again to update.</p>
+      <div class="ai-verdict v-${a.verdict}">
+        <span class="badge">${label}</span>
+        <span class="score">${Math.round(a.score)}/100</span>
+        <b>${esc(a.headline)}</b>
+      </div>
+      <p>${esc(a.summary)}</p>
+      <p class="ai-profit">AI's realistic monthly profit once rented: <b class="${a.realistic_monthly_profit_eur >= 0 ? 'good' : 'bad'}">${fmt(a.realistic_monthly_profit_eur)}</b>
+        <span class="hint inline">(calculator: ${last ? fmt(last.stabilisedMonthly.profit) : '–'})</span></p>
+      ${a.input_checks.length ? `<h3>Inputs to check</h3>${list(a.input_checks, (c) => `<li><b>${esc(c.field)}:</b> ${esc(c.issue)} <i>→ ${esc(c.suggestion)}</i></li>`)}` : ''}
+      <h3>Risks</h3>
+      ${list(a.risks, (r) => `<li><span class="sev sev-${r.severity}">${r.severity}</span> <b>${esc(r.title)}:</b> ${esc(r.detail)}</li>`)}
+      <h3>Strengths</h3>
+      ${list(a.strengths, (s) => `<li>${esc(s)}</li>`)}
+      <h3>Recommendations</h3>
+      ${list(a.recommendations, (s) => `<li>${esc(s)}</li>`)}
+    `;
+  }
+  btnAnalyze.addEventListener('click', runAnalysis);
+
   // ---------- events ----------
+  form.addEventListener('input', markAiStale);
+  roomsBody.addEventListener('input', markAiStale);
   form.addEventListener('input', (e) => {
     if (e.target.name === 'roomCount') syncRooms();
     if (e.target.name === 'lat' || e.target.name === 'lon') { /* manual coords */ }
@@ -263,4 +338,5 @@
   load();
   syncRooms();
   update();
+  checkAi();
 })();

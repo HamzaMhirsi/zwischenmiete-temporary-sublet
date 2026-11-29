@@ -12,35 +12,49 @@ It is built as **rules as code**: every price, cost and legal rule is a named ru
 - **Setup period.** The first month(s) are empty while you get the place ready: you pay rent and earn nothing. The deposit (Kaution), agent fee, Ablöse, renovation and furniture all count as upfront costs.
 - **Multi-year projection:** occupancy, yearly price increases on both your lease and the sublet, running costs, a repairs reserve, a furniture replacement reserve, and optional tax.
 - **Results:** upfront cash, monthly profit, year 1 result, break-even month, value after N years (cash + deposit back + furniture value), a cumulative cash chart, a year-by-year table and a CSV export.
+- **AI analysis (Claude):** one click sends your inputs and the calculated results to Claude, which checks for unrealistic numbers, flags risks (including German rental law), gives a go / caution / no-go verdict and its own realistic monthly profit. You can add listing text as extra context.
 - **Legal checks:** landlord's sublet permission (§540 BGB), deposit cap (§551 BGB), a rough **Mietpreisbremse** limit for your subtenants, and Zweckentfremdungsverbot for short-term rentals.
 
 ## Run it
 
-You don't need to install anything. Serve the folder and open it in a browser:
+Requires Node.js 20.12 or newer.
 
 ```bash
 git clone https://github.com/HamzaMhirsi/zwischenmiete-temporary-sublet.git
 cd zwischenmiete-temporary-sublet
-python3 -m http.server 8765
+npm install
+cp .env.example .env   # then paste your key after ANTHROPIC_API_KEY=
+npm start
 ```
 
 Then open <http://localhost:8765>. Your inputs are saved in the browser. **Reset** clears them.
 
+### AI analysis
+
+Get an API key at <https://console.anthropic.com/settings/keys> and put it in `.env`:
+
+```
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+Restart the server after changing `.env`. The key stays on the server: the browser only calls `/api/analyze` on your own machine, and `.env` is git-ignored. Each analysis is one paid API call to `claude-opus-5-5`. Without a key, the calculator still works and the AI button is disabled.
+
 ## Tests
 
 ```bash
-node --test tests/rules.test.js
+npm test
 ```
 
 ## Project structure
 
 | File | Purpose |
 |---|---|
-| `index.html` | The input form and results layout |
+| `server.js` | Local server: serves the page and `POST /api/analyze` (Claude review of inputs + results) |
+| `index.html` | The input form, AI panel and results layout |
 | `js/rules.js` | **All rules and default assumptions** (`PARAMS`) plus `calculate()` |
-| `js/app.js` | Display only: reads the form, calls `Rules.calculate`, shows the results |
+| `js/app.js` | Display only: reads the form, calls `Rules.calculate`, shows the results and AI analysis |
 | `css/styles.css` | Styling (light and dark mode) |
-| `tests/rules.test.js` | Unit tests for the rules |
+| `tests/rules.test.cjs` | Unit tests for the rules |
 
 ## The rules
 

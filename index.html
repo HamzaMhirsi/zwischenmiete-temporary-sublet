@@ -141,7 +141,19 @@
     </section>
   </form>
 
-  <aside class="results" id="results" aria-live="polite"></aside>
+  <aside class="results">
+    <section class="card ai" id="aiPanel">
+      <div class="ai-head">
+        <h2><span class="n">AI</span> AI analysis</h2>
+        <button type="button" id="btnAnalyze">Analyse with AI</button>
+      </div>
+      <label class="full">Extra context for the AI (optional: listing text, link, what you know about the landlord)
+        <textarea id="aiNotes" rows="3" placeholder="e.g. Deutsche Wohnen listing, no floors, kitchen has only a sink, 1964 building…"></textarea>
+      </label>
+      <div id="aiOut" aria-live="polite"><p class="hint" id="aiStatus">Checking whether AI is set up…</p></div>
+    </section>
+    <div id="results" aria-live="polite"></div>
+  </aside>
 </main>
 
 <footer class="foot">
