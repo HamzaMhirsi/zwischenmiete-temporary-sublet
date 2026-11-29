@@ -2,3 +2,6 @@
 node_modules/
 .claude/settings.local.json
 .env
+
+# Saved apartment research stays on this machine (public repo)
+data/
