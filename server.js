@@ -52,6 +52,13 @@ const Analysis = z.object({
   strengths: z.array(z.string()),
   recommendations: z.array(z.string()).describe('Concrete next steps or changes to the numbers'),
   realistic_monthly_profit_eur: z.number().describe('Your own estimate of monthly profit once rented, after correcting unrealistic assumptions'),
+  price_estimates: z.array(z.object({
+    item: z.string().describe('e.g. "Room 1 (16 m²) rent", "Whole flat furnished", "Monthly profit", "Used kitchen"'),
+    low_eur: z.number(),
+    typical_eur: z.number(),
+    high_eur: z.number(),
+    note: z.string(),
+  })).describe('Hard market price ranges in euros only (no months, percentages or counts; put those in the text): each room rent, the alternatives, key purchases, and monthly / yearly profit'),
 });
 
 const SYSTEM = `You review rent-and-sublet business cases for apartments in Berlin, Germany.
@@ -67,6 +74,22 @@ Your job, before the numbers are shown as final:
 - Use any extra listing notes the user provides.
 
 Write in clear, plain English. Use euro amounts. Be direct and specific to these numbers; don't pad. This is not legal or tax advice, but don't repeat that disclaimer.`;
+
+// "Market only" mode: the user has asked to leave the legal side out and see pure market economics.
+const SYSTEM_MARKET = `You estimate the pure market economics of rent-and-sublet deals for apartments in Berlin, Germany.
+The user rents an apartment as main tenant, furnishes it (often with used furniture from Kleinanzeigen) and sublets it per room (WG) or as a whole, all-inclusive.
+
+The user has explicitly asked you to leave rental law out of this analysis: do not discuss or apply the Mietpreisbremse, landlord permission, Zweckentfremdung, deposit caps or any other legal limit, and do not lower prices to legal levels. They review the legal side separately. Judge the deal only on money.
+
+Give hard, honest market numbers, not optimistic ones:
+- What furnished WG rooms and furnished flats really rent for right now at this location and distance from the center (think WG-Gesucht, Kleinanzeigen, Wunderflats), per room, with a low / typical / high range.
+- Realistic occupancy, empty weeks between tenants, how long it takes to fill each room, tenant churn.
+- True costs: running costs, wear and tear, replacement, cleaning, what the spending list items really cost on Kleinanzeigen vs. new, transport.
+- The real monthly and yearly profit, and whether the break-even goal (6 months with kitchen, 9 without, deposit counted as recoverable) is met at market prices.
+- Fill price_estimates (euro amounts only) with: each room's rent, the whole-flat alternative, the biggest purchases, monthly profit and year-1 profit. Say the break-even month in the summary.
+- Risks are market and business risks only (vacancy, bad tenants, damage, price drops, cash tied up).
+
+Write in clear, plain English. Use euro amounts. Be blunt and specific to these numbers; don't pad, don't add disclaimers.`;
 
 function compactResult(r) {
   return {
@@ -87,20 +110,27 @@ function compactResult(r) {
   };
 }
 
-async function analyze(input, notes) {
-  const result = Rules.calculate(input);
+async function analyze(input, notes, mode) {
+  const market = mode === 'market';
+  const result = compactResult(Rules.calculate(input));
+  if (market) {
+    delete result.legal;
+    result.warnings = result.warnings.filter((w) => !/§|BGB|Mietpreisbremse|Zweckentfremd|permission|legal|cap/i.test(w));
+  }
+  const system = market ? SYSTEM_MARKET : SYSTEM;
   const payload = {
     inputs: input,
     listing_notes: notes || null,
-    rules_engine_result: compactResult(result),
+    rules_engine_result: result,
   };
   const userMsg = `Analyse this sublet business case:\n\n${JSON.stringify(payload, null, 2)}`;
-  if (PROVIDER === 'openrouter') return analyzeViaOpenRouter(userMsg);
+  const done = (r) => ({ ...r, analysis: { ...r.analysis, mode: market ? 'market' : 'full' } });
+  if (PROVIDER === 'openrouter') return done(await analyzeViaOpenRouter(userMsg, system));
   const response = await getClient().messages.parse({
     model: MODEL,
     max_tokens: 16000,
     output_config: { effort: 'high', format: zodOutputFormat(Analysis) },
-    system: SYSTEM,
+    system,
     messages: [{ role: 'user', content: userMsg }],
   });
   if (response.stop_reason === 'refusal') {
@@ -109,16 +139,16 @@ async function analyze(input, notes) {
   if (response.stop_reason === 'max_tokens' || !response.parsed_output) {
     throw Object.assign(new Error('The AI answer was incomplete. Please try again.'), { status: 502 });
   }
-  return { analysis: response.parsed_output, model: response.model, usage: response.usage };
+  return done({ analysis: response.parsed_output, model: response.model, usage: response.usage });
 }
 
 // OpenRouter: ask for JSON matching the schema in the prompt, then validate it here with zod.
-async function analyzeViaOpenRouter(userMsg) {
+async function analyzeViaOpenRouter(userMsg, system) {
   const schema = JSON.stringify(z.toJSONSchema(Analysis));
   const response = await getClient().messages.create({
     model: MODEL,
     max_tokens: 16000,
-    system: `${SYSTEM}\n\nAnswer with one JSON object only (no markdown, no text around it) that matches this JSON Schema:\n${schema}`,
+    system: `${system}\n\nAnswer with one JSON object only (no markdown, no text around it) that matches this JSON Schema:\n${schema}`,
     messages: [{ role: 'user', content: userMsg }],
   });
   if (response.stop_reason === 'refusal') {
@@ -275,8 +305,8 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/api/analyze' && req.method === 'POST') {
     if (!hasKey()) return sendJson(res, 400, { error: 'No API key yet. Add OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) to the .env file and restart the server.' });
     try {
-      const { input, notes } = JSON.parse(await readBody(req));
-      return sendJson(res, 200, await analyze(input, typeof notes === 'string' ? notes.slice(0, 8000) : ''));
+      const { input, notes, mode } = JSON.parse(await readBody(req));
+      return sendJson(res, 200, await analyze(input, typeof notes === 'string' ? notes.slice(0, 8000) : '', mode));
     } catch (err) {
       const [status, message] = errorStatus(err);
       console.error('[analyze]', status, err.message);

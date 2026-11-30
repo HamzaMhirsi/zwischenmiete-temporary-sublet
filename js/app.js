@@ -368,6 +368,8 @@
   const aiOut = document.getElementById('aiOut');
   const aiNotes = document.getElementById('aiNotes');
   const btnAnalyze = document.getElementById('btnAnalyze');
+  const btnAnalyzeMarket = document.getElementById('btnAnalyzeMarket');
+  const aiButtons = [btnAnalyze, btnAnalyzeMarket];
   let aiInputSnapshot = null;
 
   try { aiNotes.value = localStorage.getItem(STORE + '-notes') || ''; } catch (e) { /* ignore */ }
@@ -378,12 +380,12 @@
   async function checkAi() {
     try {
       const s = await (await fetch('api/status')).json();
-      btnAnalyze.disabled = !s.ai;
+      aiButtons.forEach((b) => { b.disabled = !s.ai; });
       aiMessage(s.ai
-        ? `Ready. Claude reviews your inputs and the calculated results, checks for unrealistic numbers, and flags risks. Each analysis is a paid API call.`
+        ? `Ready. <b>Analyse with AI</b> reviews your inputs and results, checks for unrealistic numbers and flags risks, including German rental law. <b>Market only</b> leaves the legal side out and gives hard market prices and the money you could really make. Each analysis is a paid API call (about €0.15).`
         : 'AI is off: add your <code>OPENROUTER_API_KEY</code> (or <code>ANTHROPIC_API_KEY</code>) to the <code>.env</code> file, then restart the server (<code>npm start</code>).');
     } catch (e) {
-      btnAnalyze.disabled = true;
+      aiButtons.forEach((b) => { b.disabled = true; });
       aiMessage('AI needs the local server: run <code>npm start</code> and open http://localhost:8765.');
     }
   }
@@ -394,13 +396,17 @@
     }
   }
 
-  async function runAnalysis() {
+  async function runAnalysis(mode) {
     const input = buildInput();
-    btnAnalyze.disabled = true;
-    btnAnalyze.textContent = 'Analysing…';
-    aiMessage('Claude is reviewing the numbers. This can take up to a minute.');
+    const btn = mode === 'market' ? btnAnalyzeMarket : btnAnalyze;
+    const label = btn.textContent;
+    aiButtons.forEach((b) => { b.disabled = true; });
+    btn.textContent = 'Analysing…';
+    aiMessage(mode === 'market'
+      ? 'Claude is estimating market prices and profit (legal limits ignored). This can take up to a minute.'
+      : 'Claude is reviewing the numbers. This can take up to a minute.');
     try {
-      const res = await fetch('api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ input, notes: aiNotes.value }) });
+      const res = await fetch('api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ input, notes: aiNotes.value, mode }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
       aiInputSnapshot = JSON.stringify(input);
@@ -408,8 +414,8 @@
     } catch (e) {
       aiMessage(esc(e.message), 'hint bad');
     } finally {
-      btnAnalyze.disabled = false;
-      btnAnalyze.textContent = 'Analyse with AI';
+      aiButtons.forEach((b) => { b.disabled = false; });
+      btn.textContent = label;
     }
   }
 
@@ -417,16 +423,20 @@
     lastAnalysis = a;
     const label = { go: 'Go', caution: 'Caution', no_go: 'No-go' }[a.verdict];
     const list = (items, fn) => items.length ? `<ul>${items.map(fn).join('')}</ul>` : '<p class="hint">None.</p>';
+    const market = a.mode === 'market';
+    const prices = a.price_estimates || [];
     aiOut.innerHTML = `
       <p class="hint ai-stale" hidden>You changed inputs since this analysis. Run it again to update.</p>
+      ${market ? '<p class="ai-mode">Market only: legal limits (Mietpreisbremse, landlord permission) were left out. Check them separately before you sign.</p>' : ''}
       <div class="ai-verdict v-${a.verdict}">
         <span class="badge">${label}</span>
         <span class="score">${Math.round(a.score)}/100</span>
         <b>${esc(a.headline)}</b>
       </div>
       <p>${esc(a.summary)}</p>
-      <p class="ai-profit">AI's realistic monthly profit once rented: <b class="${a.realistic_monthly_profit_eur >= 0 ? 'good' : 'bad'}">${fmt(a.realistic_monthly_profit_eur)}</b>
+      <p class="ai-profit">AI's realistic monthly profit once rented${market ? ' (market prices)' : ''}: <b class="${a.realistic_monthly_profit_eur >= 0 ? 'good' : 'bad'}">${fmt(a.realistic_monthly_profit_eur)}</b>
         <span class="hint inline">(calculator: ${last ? fmt(last.stabilisedMonthly.profit) : '–'})</span></p>
+      ${prices.length ? `<h3>Price estimates</h3><div class="scroll"><table class="num lines prices"><thead><tr><th>Item</th><th>Low</th><th>Typical</th><th>High</th></tr></thead><tbody>${prices.map((p) => `<tr><td><b>${esc(p.item)}</b>${p.note ? `<div class="hint">${esc(p.note)}</div>` : ''}</td><td>${fmt(p.low_eur)}</td><td><b>${fmt(p.typical_eur)}</b></td><td>${fmt(p.high_eur)}</td></tr>`).join('')}</tbody></table></div>` : ''}
       ${a.input_checks.length ? `<h3>Inputs to check</h3>${list(a.input_checks, (c) => `<li><b>${esc(c.field)}:</b> ${esc(c.issue)} <i>→ ${esc(c.suggestion)}</i></li>`)}` : ''}
       <h3>Risks</h3>
       ${list(a.risks, (r) => `<li><span class="sev sev-${r.severity}">${r.severity}</span> <b>${esc(r.title)}:</b> ${esc(r.detail)}</li>`)}
@@ -436,7 +446,8 @@
       ${list(a.recommendations, (s) => `<li>${esc(s)}</li>`)}
     `;
   }
-  btnAnalyze.addEventListener('click', runAnalysis);
+  btnAnalyze.addEventListener('click', () => runAnalysis('full'));
+  btnAnalyzeMarket.addEventListener('click', () => runAnalysis('market'));
 
   // ---------- events ----------
   form.addEventListener('input', markAiStale);

@@ -16,6 +16,7 @@ It is built as **rules as code**: every price, cost and legal rule is a named ru
 - **Spending list:** every purchase with category, room, quantity, price, transport cost, status (planned / found / bought) and a Kleinanzeigen link. Tick **Free** when you find something for free: it then costs nothing (only transport), and the page shows how much free finds saved you. Each part with items (furniture, kitchen, renovation, other) replaces its €/m² estimate. "Fill with starter list" adds a typical shopping list for the apartment.
 - **Saved apartments as folders:** give each apartment you research a name and click **Save**. It becomes a folder you can share (see below).
 - **AI analysis (Claude):** one click sends your inputs and the calculated results to Claude, which checks for unrealistic numbers, flags risks (including German rental law), gives a go / caution / no-go verdict and its own realistic monthly profit. You can add listing text as extra context.
+- **Market only (ignore legal):** a second AI button that leaves rent caps and landlord rules out and gives the hard market numbers: low / typical / high rent per room, the whole-flat alternative, the real cost of the big purchases, and the monthly, year-1 and 5-year profit at market prices. Check the legal side separately before you sign.
 - **Legal checks:** landlord's sublet permission (§540 BGB), deposit cap (§551 BGB), a rough **Mietpreisbremse** limit for your subtenants, and Zweckentfremdungsverbot for short-term rentals.
 
 ## Run it

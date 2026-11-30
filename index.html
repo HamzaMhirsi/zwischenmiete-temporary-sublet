@@ -158,7 +158,10 @@
     <section class="card ai" id="aiPanel">
       <div class="ai-head">
         <h2><span class="n">AI</span> AI analysis</h2>
-        <button type="button" id="btnAnalyze">Analyse with AI</button>
+        <div class="ai-btns">
+          <button type="button" id="btnAnalyze">Analyse with AI</button>
+          <button type="button" id="btnAnalyzeMarket" class="ghost" title="Ignores rent caps and landlord rules: pure market prices and profit">Market only (ignore legal)</button>
+        </div>
       </div>
       <label class="full">Extra context for the AI (optional: listing text, link, what you know about the landlord)
         <textarea id="aiNotes" rows="3" placeholder="e.g. Deutsche Wohnen listing, no floors, kitchen has only a sink, 1964 building…"></textarea>

@@ -134,3 +134,7 @@ table.spend button.del { padding: 2px 8px; background: transparent; color: var(-
 .sp-summary b { display: block; font-size: 15px; color: var(--ink); }
 .sp-summary .src { font-size: 11px; }
 .kpi.target.good { border-color: var(--good); } .kpi.target.bad { border-color: var(--bad); }
+.ai-btns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.ai-mode { font-size: 12px; color: var(--warn); border: 1px solid var(--warn); border-radius: 6px; padding: 6px 10px; }
+table.prices td .hint { margin: 2px 0 0; white-space: normal; font-weight: 400; }
+table.prices td:first-child { min-width: 180px; }
