@@ -22,174 +22,226 @@
     <select id="aptSelect"><option value="">— open a saved apartment —</option></select>
   </label>
   <label class="grow">Apartment name (folder)
-    <input id="aptName" placeholder="e.g. Buckow Deutsche Wohnen 77m²">
+    <input id="aptName" placeholder="e.g. Buckow Maisonette 69m²">
   </label>
   <button type="button" id="btnSaveApt">Save</button>
   <button type="button" id="btnNewApt" class="ghost">New</button>
   <span class="hint" id="aptStatus"></span>
 </div>
 
-<main class="layout">
-  <form id="form" class="inputs" autocomplete="off">
+<nav class="stepper" id="stepper" aria-label="Steps"></nav>
 
-    <section class="card">
-      <h2><span class="n">1</span> Location</h2>
-      <label class="full">Apartment address
-        <div class="row">
-          <input name="address" placeholder="e.g. Weserstraße 50, 12045 Berlin">
-          <button type="button" id="btnGeocode">Find</button>
+<main class="wizard">
+  <form id="form" autocomplete="off">
+
+    <!-- STEP 1 -->
+    <section class="step" data-step="1" data-title="Listing">
+      <div class="card">
+        <h2><span class="n">1</span> The listing</h2>
+        <p class="hint lead">Copy the numbers from the listing (Exposé). Everything here is what <b>you</b> pay as the main tenant.</p>
+        <label class="full">Listing link (optional)
+          <input name="listingUrl" type="url" placeholder="https://www.deutsche-wohnen.com/mieten/mietangebote/…">
+        </label>
+        <label class="full">Address
+          <div class="row">
+            <input name="address" placeholder="e.g. Alt-Buckow, 12349 Berlin">
+            <button type="button" id="btnGeocode">Find</button>
+          </div>
+        </label>
+        <p class="hint" id="geoStatus">The address is looked up with OpenStreetMap, then the distance to Alexanderplatz sets the price zone.</p>
+        <details class="more">
+          <summary>Enter coordinates or distance by hand</summary>
+          <div class="grid">
+            <label>Latitude <input name="lat" inputmode="decimal"></label>
+            <label>Longitude <input name="lon" inputmode="decimal"></label>
+            <label>Distance to center (km) <input name="manualDistanceKm" type="number" step="0.1" min="0"></label>
+          </div>
+        </details>
+        <h3>Size</h3>
+        <div class="grid">
+          <label>Living space (Wohnfläche) m² <input name="sizeM2" type="number" min="10" step="0.1" value="69"></label>
+          <label>Rooms (Zimmer) in the listing <input name="roomCount" type="number" min="1" max="10" step="0.5" value="2"></label>
         </div>
-      </label>
-      <p class="hint" id="geoStatus">The address is looked up with OpenStreetMap, then the distance to Alexanderplatz is calculated.</p>
-      <div class="grid">
-        <label>Latitude <input name="lat" inputmode="decimal"></label>
-        <label>Longitude <input name="lon" inputmode="decimal"></label>
-        <label>…or distance to center (km) <input name="manualDistanceKm" type="number" step="0.1" min="0"></label>
+        <h3>Rent and one-off costs</h3>
+        <div class="grid">
+          <label>Cold rent (Kaltmiete) €/month <input name="coldRent" type="number" min="0" step="0.01" value="800"></label>
+          <label>Service charges (Nebenkosten) €/month <input name="serviceCharges" type="number" min="0" step="0.01" value="190"></label>
+          <label>Heating (Heizkosten) €/month <input name="heating" type="number" min="0" step="0.01" value="120"></label>
+          <label>Deposit (Kaution) € <input name="deposit" type="number" min="0" step="0.01" value="2400"></label>
+          <label>Agent fee (Provision) € <input name="agentFee" type="number" min="0" value="0"></label>
+          <label>Furniture takeover (Ablöse) € <input name="takeoverFee" type="number" min="0" value="0"></label>
+          <label>Yearly rent increase on your lease % <input name="leaseGrowthPct" type="number" step="0.1" value="2"></label>
+        </div>
+        <p class="hint" id="warmRentHint"></p>
       </div>
     </section>
 
-    <section class="card">
-      <h2><span class="n">2</span> The apartment</h2>
-      <div class="grid">
-        <label>Total size (m²) <input name="sizeM2" type="number" min="10" step="1" value="85"></label>
-        <label>Rooms to sublet <input name="roomCount" type="number" min="1" max="10" step="1" value="3"></label>
-        <label>Kitchen size (m²) <input name="kitchenM2" type="number" min="0" step="0.5" value="8"></label>
-      </div>
-      <div class="grid">
-        <label class="check"><input type="checkbox" name="apartmentFurnished"> Apartment is already furnished</label>
-        <label class="check"><input type="checkbox" name="kitchenFurnished" checked> Kitchen is already fitted (Einbauküche)</label>
-      </div>
-      <h3>Rooms</h3>
-      <p class="hint">Leave the rent empty to use the market estimate for the location and room size.</p>
-      <table class="rooms">
-        <thead><tr><th>Room</th><th>m²</th><th>Rent €/month</th><th>Estimate</th></tr></thead>
-        <tbody id="roomsBody"></tbody>
-      </table>
-    </section>
+    <!-- STEP 2 -->
+    <section class="step" data-step="2" data-title="Floor plan">
+      <div class="card">
+        <h2><span class="n">2</span> Floor plan</h2>
+        <p class="hint lead">List every space from the floor plan (Grundriss). The layout decides how you can sublet: a room only counts as a WG room if it has <b>its own door</b> from a shared space (not a walk-through room), is at least 9 m², and is not the room with the open kitchen.</p>
+        <div class="sp-actions">
+          <button type="button" id="btnPlanGenerate" class="ghost">Start from the listing</button>
+          <button type="button" id="btnPlanAdd" class="ghost">+ Add space</button>
+        </div>
+        <div class="scroll">
+          <table class="plan">
+            <thead><tr><th>Space</th><th>Type</th><th>m²</th><th>Floor</th><th title="Own door from a shared space, not a walk-through room">Own door</th><th title="Let this room to its own tenant (per-room model)">Let as room</th><th>Status</th><th></th></tr></thead>
+            <tbody id="planBody"></tbody>
+          </table>
+        </div>
+        <div class="grid">
+          <label id="kitchenM2Wrap">Kitchen area m² <input name="kitchenM2" type="number" min="0" step="0.5" value="8"></label>
+        </div>
+        <p class="hint" id="kitchenM2Hint">For an open kitchen, enter the size of the kitchen corner.</p>
+        <div id="layoutBox" class="layout-box" aria-live="polite"></div>
 
-    <section class="card">
-      <h2><span class="n">3</span> Your lease (main tenancy)</h2>
-      <div class="grid">
-        <label>Cold rent (Kaltmiete) €/month <input name="coldRent" type="number" min="0" value="1150"></label>
-        <label>Service charges (Nebenkosten) €/month <input name="serviceCharges" type="number" min="0" value="220"></label>
-        <label>Heating €/month <input name="heating" type="number" min="0" value="90"></label>
-        <label>Deposit (Kaution) € <input name="deposit" type="number" min="0" value="3450"></label>
-        <label>Agent fee (Provision) € <input name="agentFee" type="number" min="0" value="0"></label>
-        <label>Furniture takeover (Ablöse) € <input name="takeoverFee" type="number" min="0" value="0"></label>
-        <label>Yearly rent increase on your lease % <input name="leaseGrowthPct" type="number" step="0.1" value="2"></label>
-      </div>
-    </section>
-
-    <section class="card">
-      <h2><span class="n">4</span> Setup &amp; furnishing</h2>
-      <p class="hint">These €/m² rates are used until you add items to the <a href="#spendingCard">spending list</a> below.</p>
-      <div class="grid">
-        <label>Months empty for setup <input name="setupMonths" type="number" min="0" max="12" value="1"></label>
-        <label>Furniture source
-          <select name="furnitureSource">
-            <option value="kleinanzeigen">All from Kleinanzeigen</option>
-            <option value="mix">Mix new + used</option>
-            <option value="new">All new (IKEA etc.)</option>
-          </select>
-        </label>
-        <label>Renovation
-          <select name="renovationLevel">
-            <option value="none">None</option>
-            <option value="light" selected>Light (painting, small fixes)</option>
-            <option value="heavy">Heavy (floors, bathroom fixes)</option>
-          </select>
-        </label>
-      </div>
-      <h3>Cost per m² <span class="hint inline">(prefilled from the source, editable)</span></h3>
-      <div class="grid">
-        <label>Bedrooms €/m² <input name="rateRoomPerM2" type="number" min="0"></label>
-        <label>Living / common areas €/m² <input name="rateCommonPerM2" type="number" min="0"></label>
-        <label>Kitchen €/m² <input name="rateKitchenPerM2" type="number" min="0"></label>
-        <label>Renovation €/m² <input name="renovationPerM2" type="number" min="0"></label>
-        <label>Other one-off costs € <input name="otherSetup" type="number" min="0" value="300"></label>
-      </div>
-    </section>
-
-    <section class="card">
-      <h2><span class="n">5</span> Subletting</h2>
-      <div class="grid">
-        <label>Model
-          <select name="mode">
-            <option value="rooms">Per room (WG)</option>
-            <option value="whole">Whole apartment, furnished</option>
-          </select>
-        </label>
-        <label id="wholeRentWrap">Whole apartment rent €/month <input name="wholeRentOverride" type="number" min="0" placeholder="market estimate"></label>
-        <label>Price adjustment vs. market % <input name="priceAdjustPct" type="number" step="1" value="0"></label>
-        <label>Occupancy after setup % <input name="occupancyPct" type="number" min="0" max="100" value="92"></label>
-        <label>Yearly sublet price increase % <input name="subletGrowthPct" type="number" step="0.1" value="2"></label>
-        <label class="check"><input type="checkbox" name="shortTerm"> Short-term / holiday rental (&lt; 6 months)</label>
-      </div>
-    </section>
-
-    <section class="card">
-      <h2><span class="n">6</span> Running costs (you pay, rent is all-inclusive)</h2>
-      <div class="grid">
-        <label>Electricity €/month <input name="electricity" type="number" min="0" value="95"></label>
-        <label>Internet €/month <input name="internet" type="number" min="0" value="40"></label>
-        <label>Insurance €/month <input name="insurance" type="number" min="0" value="15"></label>
-        <label>Cleaning €/month <input name="cleaning" type="number" min="0" value="0"></label>
-        <label>Other €/month <input name="otherMonthly" type="number" min="0" value="0"></label>
-        <label class="check"><input type="checkbox" name="payRundfunk" checked> Pay Rundfunkbeitrag (€18.36)</label>
-        <label>Platform / agency fee % of rent <input name="platformFeePct" type="number" min="0" step="0.5" value="0"></label>
-        <label>Repairs reserve % of rent <input name="maintenancePct" type="number" min="0" step="0.5" value="3"></label>
-        <label>Furniture replacement % of value / year <input name="replacementPctYear" type="number" min="0" step="1" value="10"></label>
-        <label>Running cost inflation %/year <input name="costInflationPct" type="number" step="0.1" value="2"></label>
-      </div>
-    </section>
-
-    <section class="card">
-      <h2><span class="n">7</span> Projection</h2>
-      <div class="grid">
-        <label>Years <input name="years" type="number" min="1" max="30" value="5"></label>
-        <label>Break-even goal (months) <input name="targetMonths" type="number" min="1" max="60" placeholder="6 with kitchen, 9 without"></label>
-        <label>Tax on profit % (0 = before tax) <input name="taxPct" type="number" min="0" max="60" value="0"></label>
-        <label>Local reference rent €/m² (Mietspiegel) <input name="mietspiegelOverride" type="number" step="0.1" placeholder="zone estimate"></label>
-      </div>
-    </section>
-  </form>
-
-  <aside class="results">
-    <section class="card ai" id="aiPanel">
-      <div class="ai-head">
-        <h2><span class="n">AI</span> AI analysis</h2>
-        <div class="ai-btns">
-          <button type="button" id="btnAnalyze">Analyse with AI</button>
-          <button type="button" id="btnAnalyzeMarket" class="ghost" title="Ignores rent caps and landlord rules: pure market prices and profit">Market only (ignore legal)</button>
+        <h3>How will you sublet it?</h3>
+        <div class="modes">
+          <label class="mode-opt"><input type="radio" name="mode" value="whole" checked>
+            <span><b>Whole apartment, furnished</b><br><span class="hint inline">One tenant or household (e.g. Wunderflats, company housing).</span></span></label>
+          <label class="mode-opt" id="modeRoomsOpt"><input type="radio" name="mode" value="rooms">
+            <span><b>Per room (WG)</b><br><span class="hint inline" id="modeRoomsHint">Each private room to its own tenant.</span></span></label>
         </div>
       </div>
-      <label class="full">Extra context for the AI (optional: listing text, link, what you know about the landlord)
-        <textarea id="aiNotes" rows="3" placeholder="e.g. Deutsche Wohnen listing, no floors, kitchen has only a sink, 1964 building…"></textarea>
-      </label>
-      <div id="aiOut" aria-live="polite"><p class="hint" id="aiStatus">Checking whether AI is set up…</p></div>
     </section>
-    <div id="results" aria-live="polite"></div>
-  </aside>
-</main>
 
-<div class="wide">
-    <section class="card" id="spendingCard">
-      <h2><span class="n">€</span> Spending list</h2>
-      <p class="hint">Write down every purchase. Tick <b>Free</b> when you find it for free on Kleinanzeigen (enter what it would have cost so you can see the savings), and add the transport cost per pickup. Each part with items (furniture, kitchen, renovation, other) replaces the €/m² estimate for that part.</p>
-      <div class="sp-actions">
-        <button type="button" id="btnSpTemplate" class="ghost">Fill with starter list</button>
-        <button type="button" id="btnSpAdd" class="ghost">+ Add item</button>
-        <button type="button" id="btnSpClear" class="ghost">Clear list</button>
+    <!-- STEP 3 -->
+    <section class="step" data-step="3" data-title="Condition">
+      <div class="card">
+        <h2><span class="n">3</span> Condition &amp; setup</h2>
+        <div class="grid">
+          <label class="check"><input type="checkbox" name="apartmentFurnished"> Apartment is already furnished</label>
+          <label class="check"><input type="checkbox" name="kitchenFurnished"> Kitchen is already fitted (Einbauküche)</label>
+        </div>
+        <p class="hint">No fitted kitchen means a longer break-even goal (9 months instead of 6).</p>
+        <div class="grid">
+          <label>Renovation needed
+            <select name="renovationLevel">
+              <option value="none">None</option>
+              <option value="light" selected>Light (painting, small fixes)</option>
+              <option value="heavy">Heavy (floors, bathroom fixes)</option>
+            </select>
+          </label>
+          <label>Months empty for setup <input name="setupMonths" type="number" min="0" max="12" value="1"></label>
+          <label>Furniture source
+            <select name="furnitureSource">
+              <option value="kleinanzeigen">All from Kleinanzeigen</option>
+              <option value="mix">Mix new + used</option>
+              <option value="new">All new (IKEA etc.)</option>
+            </select>
+          </label>
+        </div>
+        <details class="more">
+          <summary>Cost per m² (used until you fill in the spending list)</summary>
+          <div class="grid">
+            <label>Bedrooms €/m² <input name="rateRoomPerM2" type="number" min="0"></label>
+            <label>Living / common areas €/m² <input name="rateCommonPerM2" type="number" min="0"></label>
+            <label>Kitchen €/m² <input name="rateKitchenPerM2" type="number" min="0"></label>
+            <label>Renovation €/m² <input name="renovationPerM2" type="number" min="0"></label>
+            <label>Other one-off costs € <input name="otherSetup" type="number" min="0" value="300"></label>
+          </div>
+        </details>
       </div>
-      <div class="scroll">
-        <table class="spend">
-          <thead><tr><th>Category</th><th>Room</th><th>Item</th><th>Qty</th><th>€ each</th><th title="Found for free">Free</th><th>Transport €</th><th>Status</th><th>Link / notes</th><th>Total</th><th></th></tr></thead>
-          <tbody id="spBody"></tbody>
+    </section>
+
+    <!-- STEP 4 -->
+    <section class="step" data-step="4" data-title="Spending">
+      <div class="card" id="spendingCard">
+        <h2><span class="n">4</span> Spending list <span class="hint inline">(optional, but much more accurate)</span></h2>
+        <p class="hint lead">Write down every purchase. Tick <b>Free</b> when you find it for free on Kleinanzeigen (keep its normal price so you see the savings) and add the transport cost per pickup. Each part with items (furniture, kitchen, renovation, other) replaces the €/m² estimate for that part.</p>
+        <div class="sp-actions">
+          <button type="button" id="btnSpTemplate" class="ghost">Fill with starter list</button>
+          <button type="button" id="btnSpAdd" class="ghost">+ Add item</button>
+          <button type="button" id="btnSpClear" class="ghost">Clear list</button>
+        </div>
+        <div class="scroll">
+          <table class="spend">
+            <thead><tr><th>Category</th><th>Room</th><th>Item</th><th>Qty</th><th>€ each</th><th title="Found for free">Free</th><th>Transport €</th><th>Status</th><th>Link / notes</th><th>Total</th><th></th></tr></thead>
+            <tbody id="spBody"></tbody>
+          </table>
+        </div>
+        <div id="spSummary" class="sp-summary"></div>
+      </div>
+    </section>
+
+    <!-- STEP 5 -->
+    <section class="step" data-step="5" data-title="Rent">
+      <div class="card">
+        <h2><span class="n">5</span> What you charge</h2>
+        <p class="hint lead" id="rentLead"></p>
+        <div id="wholeRentWrap" class="grid">
+          <label>Whole apartment rent €/month, all-in <input name="wholeRentOverride" type="number" min="0" placeholder="market estimate"></label>
+        </div>
+        <table class="rooms" id="roomsTable">
+          <thead><tr><th>Room</th><th>m²</th><th>Rent €/month</th><th>Estimate</th></tr></thead>
+          <tbody id="roomsBody"></tbody>
         </table>
+        <div class="grid">
+          <label>Price adjustment vs. market % <input name="priceAdjustPct" type="number" step="1" value="0"></label>
+          <label>Occupancy after setup % <input name="occupancyPct" type="number" min="0" max="100" value="92"></label>
+          <label>Yearly sublet price increase % <input name="subletGrowthPct" type="number" step="0.1" value="2"></label>
+          <label class="check"><input type="checkbox" name="shortTerm"> Short-term / holiday rental (&lt; 6 months)</label>
+        </div>
       </div>
-      <div id="spSummary" class="sp-summary"></div>
     </section>
-</div>
+
+    <!-- STEP 6 -->
+    <section class="step" data-step="6" data-title="Running costs">
+      <div class="card">
+        <h2><span class="n">6</span> Running costs</h2>
+        <p class="hint lead">Your tenants pay one all-inclusive rent, so you pay these.</p>
+        <div class="grid">
+          <label>Electricity €/month <input name="electricity" type="number" min="0" value="80"></label>
+          <label>Internet €/month <input name="internet" type="number" min="0" value="40"></label>
+          <label>Insurance €/month <input name="insurance" type="number" min="0" value="15"></label>
+          <label>Cleaning €/month <input name="cleaning" type="number" min="0" value="0"></label>
+          <label>Other €/month <input name="otherMonthly" type="number" min="0" value="0"></label>
+          <label class="check"><input type="checkbox" name="payRundfunk" checked> Pay Rundfunkbeitrag (€18.36)</label>
+          <label>Platform / agency fee % of rent <input name="platformFeePct" type="number" min="0" step="0.5" value="0"></label>
+          <label>Repairs reserve % of rent <input name="maintenancePct" type="number" min="0" step="0.5" value="3"></label>
+          <label>Furniture replacement % of value / year <input name="replacementPctYear" type="number" min="0" step="1" value="10"></label>
+          <label>Running cost inflation %/year <input name="costInflationPct" type="number" step="0.1" value="2"></label>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 7 -->
+    <section class="step" data-step="7" data-title="Results">
+      <div class="card">
+        <h2><span class="n">7</span> Results</h2>
+        <div class="grid">
+          <label>Years to project <input name="years" type="number" min="1" max="30" value="5"></label>
+          <label>Break-even goal (months) <input name="targetMonths" type="number" min="1" max="60" placeholder="6 with kitchen, 9 without"></label>
+          <label>Tax on profit % (0 = before tax) <input name="taxPct" type="number" min="0" max="60" value="0"></label>
+          <label>Local reference rent €/m² (Mietspiegel) <input name="mietspiegelOverride" type="number" step="0.1" placeholder="zone estimate"></label>
+        </div>
+      </div>
+      <div id="results" aria-live="polite"></div>
+
+      <section class="card ai" id="aiPanel">
+        <div class="ai-head">
+          <h2><span class="n">AI</span> AI review <span class="hint inline">(optional add-on)</span></h2>
+          <div class="ai-btns">
+            <button type="button" id="btnAnalyze">Analyse with AI</button>
+            <button type="button" id="btnAnalyzeMarket" class="ghost" title="Ignores rent caps and landlord rules: pure market prices and profit">Market only (ignore legal)</button>
+          </div>
+        </div>
+        <label class="full">Extra context for the AI (optional: listing text, what you know about the landlord)
+          <textarea id="aiNotes" rows="3" placeholder="e.g. Maisonette, open kitchen downstairs, bedroom upstairs, renovated 2024…"></textarea>
+        </label>
+        <div id="aiOut" aria-live="polite"><p class="hint" id="aiStatus">Checking whether AI is set up…</p></div>
+      </section>
+    </section>
+
+    <div class="wiz-nav">
+      <button type="button" id="btnBack" class="ghost">← Back</button>
+      <div class="wiz-live" id="wizLive"></div>
+      <button type="button" id="btnNext">Next →</button>
+    </div>
+  </form>
+</main>
 
 <footer class="foot">
   Estimates only, not legal or tax advice. Every assumption is in <code>js/rules.js</code>.

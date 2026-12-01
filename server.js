@@ -71,6 +71,7 @@ Your job, before the numbers are shown as final:
 - Take German rental law seriously: landlord permission for subletting (§540/§553 BGB), Mietpreisbremse applying to subtenants (§556d ff. BGB) incl. a reasonable furniture surcharge, deposit cap (§551 BGB), Zweckentfremdungsverbot for short-term rentals. Large-landlord leases (Vonovia, Deutsche Wohnen, etc.) rarely allow commercial subletting.
 - The owners' goal is to break even (cumulative cash with the deposit counted as recoverable) within 6 months if the kitchen is already there, 9 months if they must buy one. Say clearly whether the goal is met and the cheapest ways to reach it (free Kleinanzeigen finds, cheaper items, fewer transport trips, rent level, setup time).
 - If there is an itemized spending list, review it: missing essentials, items that should be bought new (mattresses), prices that look off for Kleinanzeigen.
+- Respect the floor plan: only spaces marked lettable can be let as private rooms (own door, not walk-through, at least 9 m², not the open-kitchen living room). Judge whether the chosen model (whole apartment or per room) fits the layout, e.g. maisonettes, open kitchens and walk-through rooms.
 - Use any extra listing notes the user provides.
 
 Write in clear, plain English. Use euro amounts. Be direct and specific to these numbers; don't pad. This is not legal or tax advice, but don't repeat that disclaimer.`;
@@ -83,6 +84,7 @@ The user has explicitly asked you to leave rental law out of this analysis: do n
 
 Give hard, honest market numbers, not optimistic ones:
 - What furnished WG rooms and furnished flats really rent for right now at this location and distance from the center (think WG-Gesucht, Kleinanzeigen, Wunderflats), per room, with a low / typical / high range.
+- Respect the floor plan: only spaces marked lettable can be let as private rooms (own door, not walk-through, at least 9 m², not the open-kitchen living room). Judge whether the chosen model (whole apartment or per room) fits the layout, e.g. maisonettes, open kitchens and walk-through rooms.
 - Realistic occupancy, empty weeks between tenants, how long it takes to fill each room, tenant churn.
 - True costs: running costs, wear and tear, replacement, cleaning, what the spending list items really cost on Kleinanzeigen vs. new, transport.
 - The real monthly and yearly profit, and whether the break-even goal (6 months with kitchen, 9 without, deposit counted as recoverable) is met at market prices.
@@ -95,6 +97,11 @@ function compactResult(r) {
   return {
     location: { km: r.location.km, zone: r.location.zone.id, zone_name: r.location.zone.name },
     areas: r.areas,
+    floor_plan: {
+      spaces: r.layout.spaces.map((p) => ({ name: p.name, type: p.type, m2: p.m2, floor: p.level, own_door: p.door, let_as_room: p.sublet, lettable: p.lettable, reason: p.reason })),
+      floors: r.layout.levels, open_kitchen: r.layout.openKitchen, private_rooms: r.layout.lettableCount, per_room_possible: r.layout.perRoomPossible,
+    },
+    sublet_model: r.income.rooms.length ? 'per room (WG)' : 'whole apartment',
     income: { gross_monthly: r.income.grossMonthlyIncome, occupancy: r.income.occupancy, rooms: r.income.rooms },
     upfront: r.upfront,
     furnishing: r.furnishing,
@@ -241,18 +248,19 @@ function listApartments() {
 
 function rebuildIndex() {
   const rows = listApartments().map((a) => {
-    const input = { ...a.fields, rooms: a.rooms, spending: a.spending };
+    const input = { ...a.fields, plan: a.plan, rooms: a.rooms, spending: a.spending };
     const r = Rules.calculate(input);
     return {
       name: a.name, folder: `data/apartments/${a.slug}`, address: a.fields.address, size_m2: a.fields.sizeM2,
-      rooms: (a.rooms || []).length, warm_rent_eur: r.opex.warmRent, kitchen_there: a.fields.kitchenFurnished ? 'yes' : 'no',
+      mode: a.fields.mode === 'whole' ? 'whole apartment' : 'per room', rooms_let: r.income.rooms.length,
+      private_rooms: r.layout.lettableCount, warm_rent_eur: Math.round(r.opex.warmRent * 100) / 100, kitchen_there: a.fields.kitchenFurnished ? 'yes' : 'no',
       upfront_cash_eur: Math.round(r.upfront.totalCash), spending_list_eur: r.spending.total, saved_free_eur: r.spending.savedFree,
       monthly_profit_eur: Math.round(r.stabilisedMonthly.profit), break_even_month: r.breakEvenMonth ?? 'never',
       target_months: r.target.months, target_met: r.target.met ? 'yes' : 'no', gap_eur: r.target.gap,
       ai_verdict: a.analysis?.verdict ?? '', saved_at: a.savedAt,
     };
   });
-  const cols = ['name', 'folder', 'address', 'size_m2', 'rooms', 'warm_rent_eur', 'kitchen_there', 'upfront_cash_eur', 'spending_list_eur', 'saved_free_eur',
+  const cols = ['name', 'folder', 'address', 'size_m2', 'mode', 'rooms_let', 'private_rooms', 'warm_rent_eur', 'kitchen_there', 'upfront_cash_eur', 'spending_list_eur', 'saved_free_eur',
     'monthly_profit_eur', 'break_even_month', 'target_months', 'target_met', 'gap_eur', 'ai_verdict', 'saved_at'];
   fs.mkdirSync(path.dirname(INDEX_CSV), { recursive: true });
   fs.writeFileSync(INDEX_CSV, toCsv(cols, rows));
@@ -265,10 +273,14 @@ function saveApartment(body) {
   const dir = path.join(DATA_DIR, slug);
   fs.mkdirSync(dir, { recursive: true });
   const fields = body.fields || {}; const rooms = body.rooms || []; const spending = body.spending || [];
-  const meta = { name, slug, savedAt: new Date().toISOString(), fields, rooms, notes: body.notes || '', analysis: body.analysis || null };
+  const plan = Array.isArray(body.plan) ? body.plan : [];
+  const meta = { name, slug, savedAt: new Date().toISOString(), fields, plan, rooms, notes: body.notes || '', analysis: body.analysis || null };
   fs.writeFileSync(path.join(dir, 'apartment.json'), JSON.stringify(meta, null, 2) + '\n');
   fs.writeFileSync(path.join(dir, 'spending.csv'), toCsv(SPENDING_COLS, spendingToRows(spending)));
-  const r = Rules.calculate({ ...fields, rooms, spending });
+  const r = Rules.calculate({ ...fields, plan, rooms, spending });
+  fs.writeFileSync(path.join(dir, 'floorplan.csv'), toCsv(['space', 'type', 'm2', 'floor', 'own_door', 'let_as_room', 'lettable', 'rent_eur'],
+    r.layout.spaces.map((p) => ({ space: p.name, type: p.type, m2: p.m2, floor: p.level, own_door: p.door ? 'yes' : 'no',
+      let_as_room: p.sublet ? 'yes' : 'no', lettable: p.lettable ? 'yes' : `no (${p.reason})`, rent_eur: p.rent ?? '' }))));
   const pcols = ['month', 'income', 'own_rent', 'running_costs', 'variable_costs', 'one_off', 'cash', 'cumulative'];
   fs.writeFileSync(path.join(dir, 'projection.csv'), toCsv(pcols, r.months.map((m) => ({
     month: m.month, income: m.income.toFixed(2), own_rent: m.ownRent.toFixed(2), running_costs: m.fixed.toFixed(2),

@@ -66,6 +66,21 @@
     // turns positive. Shorter if the kitchen is already there.
     breakEvenTargetMonths: { withKitchen: 6, withoutKitchen: 9 },
 
+    // Floor plan (R14). Space types and which ones can be let as a private WG room.
+    roomTypes: {
+      bedroom:        { label: 'Bedroom',                   lettable: true },
+      living:         { label: 'Living room',               lettable: true },
+      living_kitchen: { label: 'Living room + open kitchen', lettable: false },
+      kitchen:        { label: 'Kitchen',                   lettable: false },
+      bath:           { label: 'Bathroom / WC',             lettable: false },
+      hall:           { label: 'Hallway / stairs',          lettable: false },
+      storage:        { label: 'Storage',                   lettable: false },
+      other:          { label: 'Other',                     lettable: false },
+    },
+    // A room let to one adult should have at least ~9 m² (Berlin Wohnungsaufsichtsgesetz),
+    // its own door from a shared space (not a walk-through room) and a window.
+    minLettableRoomM2: 9,
+
     // Spending list categories → which upfront bucket they replace.
     spendingCategories: {
       bedroom:    { label: 'Bedroom furniture', bucket: 'furnishing' },
@@ -218,13 +233,63 @@
     };
   }
 
+  /**
+   * R14 — Floor plan. Decides which rooms can really be let as private rooms and
+   * which sublet models the layout supports. `input.plan` lists every space:
+   * { name, type, m2, level, door (own door, not walk-through), sublet, rent }.
+   * Without a plan, the older `input.rooms` list is treated as private bedrooms.
+   */
+  function analyseLayout(input, params = PARAMS) {
+    const types = params.roomTypes;
+    const plan = Array.isArray(input.plan) && input.plan.length
+      ? input.plan.map((p, i) => ({
+        name: p.name || `Space ${i + 1}`, type: types[p.type] ? p.type : 'other', m2: num(p.m2), level: p.level || '',
+        door: p.door !== false, sublet: !!p.sublet, rent: p.rent,
+      }))
+      : (input.rooms || []).map((r, i) => ({ name: r.name || `Room ${i + 1}`, type: 'bedroom', m2: num(r.m2), level: '', door: true, sublet: true, rent: r.rent }));
+    const fromPlan = Array.isArray(input.plan) && input.plan.length > 0;
+    const why = (p) => {
+      if (!types[p.type].lettable) return 'shared space';
+      if (!p.door) return 'no own door (walk-through room)';
+      if (p.m2 < params.minLettableRoomM2) return `smaller than ${params.minLettableRoomM2} m²`;
+      return '';
+    };
+    const spaces = plan.map((p) => ({ ...p, lettable: !why(p), reason: why(p) }));
+    const lettable = spaces.filter((p) => p.lettable);
+    const sleeping = spaces.filter((p) => p.type === 'bedroom');
+    const kitchenRows = spaces.filter((p) => p.type === 'kitchen');
+    // "EG/OG" (stairs) belongs to both floors.
+    const levels = [...new Set(spaces.flatMap((p) => String(p.level).split(/[/,+&]/).map((x) => x.trim())).filter(Boolean))];
+    const perRoomPossible = lettable.length >= 2;
+    const chosen = lettable.filter((p) => p.sublet);
+    const notLettableButTicked = spaces.filter((p) => p.sublet && !p.lettable);
+    const sharedLiving = spaces.some((p) => (p.type === 'living' || p.type === 'living_kitchen') && !(p.lettable && p.sublet));
+    return {
+      fromPlan, spaces, levels,
+      lettableCount: lettable.length,
+      perRoomPossible,
+      openKitchen: spaces.some((p) => p.type === 'living_kitchen'),
+      kitchenM2FromPlan: kitchenRows.length ? sum(kitchenRows.map((p) => p.m2)) : null,
+      planM2: sum(spaces.map((p) => p.m2)),
+      // Rooms that earn rent in per-room mode.
+      letRooms: chosen,
+      notLettableButTicked,
+      sharedLiving,
+      // Rooms that need a bed when the whole flat is let.
+      sleepingRooms: sleeping.length ? sleeping : lettable.slice(0, 1),
+      recommendedMode: perRoomPossible ? 'rooms' : 'whole',
+    };
+  }
+
   /** R12 — Starting shopping list generated from the apartment and furniture source. */
   function generateSpendingTemplate(input, params = PARAMS) {
     const src = params.furnishingSources[input.furnitureSource] ? input.furnitureSource : 'kleinanzeigen';
     const t = params.spendingTemplate;
     const items = [];
     const add = (category, room, [item, qty, prices]) => items.push({ category, room, item, qty, unitPrice: prices[src], free: false, transport: 0, status: 'planned', link: '', notes: '' });
-    const rooms = (input.rooms || []).length ? input.rooms : [{ name: 'Room 1' }];
+    const lay = analyseLayout(input, params);
+    const pick = input.mode === 'whole' ? lay.sleepingRooms : lay.letRooms;
+    const rooms = pick.length ? pick : [{ name: 'Room 1' }];
     if (!input.apartmentFurnished) {
       rooms.forEach((r, i) => t.bedroom.forEach((row) => add('bedroom', r.name || `Room ${i + 1}`, row)));
       t.common.forEach((row) => add('common', 'Common', row));
@@ -265,7 +330,7 @@
 
     const input = Object.assign({}, raw);
     const sizeM2 = num(input.sizeM2);
-    const kitchenM2 = num(input.kitchenM2);
+    let kitchenM2 = num(input.kitchenM2);
     const coldRent = num(input.coldRent);
     const serviceCharges = num(input.serviceCharges);
     const heating = num(input.heating);
@@ -294,11 +359,36 @@
     log('R2 Zone', `${km.toFixed(1)} km → zone ${zone.id} "${zone.name}" (room ≈ €${zone.roomRent}, apartment ≈ €${zone.apartmentPerM2}/m², Mietspiegel ≈ €${zone.mietspiegel}/m²).`);
 
     // --- Rooms & areas -----------------------------------------------------
-    const rooms = (input.rooms || []).map((r, i) => ({
+    const layout = analyseLayout(input, params);
+    if (layout.kitchenM2FromPlan != null) kitchenM2 = layout.kitchenM2FromPlan;
+    const whole = input.mode === 'whole';
+    // Per room: only the private rooms ticked for subletting earn rent.
+    // Whole flat: the bedrooms are furnished as bedrooms, everything else as common space.
+    const rooms = (whole ? layout.sleepingRooms : layout.letRooms).map((r, i) => ({
       name: r.name || `Room ${i + 1}`,
       m2: num(r.m2),
       rentOverride: r.rent === '' || r.rent == null ? null : num(r.rent),
     }));
+    if (layout.spaces.length) {
+      log('R14 Floor plan', `${layout.spaces.length} spaces${layout.levels.length > 1 ? ` on ${layout.levels.length} levels (${layout.levels.join(', ')})` : ''}. ` +
+        `Lettable as private rooms: ${layout.spaces.filter((p) => p.lettable).map((p) => `${p.name} ${p.m2} m²`).join(', ') || 'none'}. ` +
+        `Not lettable: ${layout.spaces.filter((p) => !p.lettable).map((p) => `${p.name} (${p.reason})`).join(', ') || 'none'}. ` +
+        `Per-room subletting ${layout.perRoomPossible ? 'possible' : 'not possible (needs at least 2 private rooms)'}.`);
+    }
+    if (!whole) {
+      if (!layout.perRoomPossible) {
+        warnings.push({ level: 'bad', text: `The floor plan has ${layout.lettableCount} private room${layout.lettableCount === 1 ? '' : 's'} with its own door, so it does not work as a WG. Sublet the whole apartment instead.` });
+      }
+      layout.notLettableButTicked.forEach((p) => warnings.push({ level: 'warn', text: `${p.name} is marked for subletting but cannot be let as a private room (${p.reason}), so it earns no rent here.` }));
+      if (layout.fromPlan && !layout.sharedLiving && rooms.length) {
+        warnings.push({ level: 'info', text: 'Every living space is let, so there is no shared living room. WG rooms in such flats rent for less and change tenants more often.' });
+      }
+    } else if (layout.perRoomPossible && layout.lettableCount >= 3) {
+      log('R14 Floor plan', `The layout would also work per room (${layout.lettableCount} private rooms). Compare both models.`);
+    }
+    if (layout.fromPlan && sizeM2 > 0 && Math.abs(layout.planM2 - sizeM2) > sizeM2 * 0.15) {
+      warnings.push({ level: 'info', text: `The spaces in the floor plan add up to ${round2(layout.planM2)} m², but the apartment is ${sizeM2} m². Check the sizes.` });
+    }
     const roomsM2 = sum(rooms.map((r) => r.m2));
     const commonM2 = Math.max(0, sizeM2 - roomsM2 - kitchenM2);
     if (roomsM2 + kitchenM2 > sizeM2 && sizeM2 > 0) {
@@ -450,7 +540,7 @@
     log('R13 Break-even target', `Goal: break even within ${targetMonths} months (${input.kitchenFurnished ? 'kitchen already there' : 'kitchen must be bought'}). ` +
       `Position after month ${targetMonths} (deposit counted): €${target.positionAtTarget} → ${target.met ? 'goal met' : `€${target.gap} short: cut spending to €${target.maxSpendingForTarget} or raise rent by €${target.extraRentPerMonth}/month`}.`);
     if (!target.met) {
-      warnings.push({ level: 'warn', text: `Break-even goal of ${targetMonths} months missed by €${target.gap}. Cut one-off spending to €${target.maxSpendingForTarget} (incl. fees), or raise total rent by about €${target.extraRentPerMonth}/month.` });
+      warnings.push({ level: 'warn', text: `Break-even goal of ${targetMonths} months missed by €${target.gap}. ${target.maxSpendingForTarget > 0 ? `Cut one-off spending to €${target.maxSpendingForTarget} (incl. fees), or raise` : 'Even with zero setup spending the rent does not cover it in time. Raise'} total rent by about €${target.extraRentPerMonth}/month.` });
     }
 
     const stabilisedMonthly = {
@@ -493,6 +583,7 @@
       params,
       location: { km: round2(km), zone },
       areas: { sizeM2, roomsM2, kitchenM2, commonM2: round2(commonM2) },
+      layout,
       income: { grossMonthlyIncome, occupancy, rooms: roomIncome },
       furnishing: furn,
       upfront,
@@ -506,7 +597,7 @@
     };
   }
 
-  const api = { PARAMS, calculate, itemizedSpending, generateSpendingTemplate, distanceKm, zoneFor, estimateRoomRent, estimateApartmentRent, furnishingCost, renovationCost, furnitureResidual };
+  const api = { PARAMS, calculate, analyseLayout, itemizedSpending, generateSpendingTemplate, distanceKm, zoneFor, estimateRoomRent, estimateApartmentRent, furnishingCost, renovationCost, furnitureResidual };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Rules = api;
 })(typeof window !== 'undefined' ? window : globalThis);

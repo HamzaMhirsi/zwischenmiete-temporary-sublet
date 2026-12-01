@@ -83,3 +83,33 @@ test('target gap closes when spending is cut by the gap', () => {
   const r2 = R.calculate({ ...base, kitchenFurnished: true, deposit: 0, otherSetup: 20000 - r.target.gap });
   assert.ok(r2.target.met, r2.target.positionAtTarget);
 });
+
+test('R14 floor plan: walk-through rooms and open kitchens are not lettable', () => {
+  const plan = [
+    { name: 'Living + open kitchen', type: 'living_kitchen', m2: 30, door: true },
+    { name: 'Bedroom', type: 'bedroom', m2: 16, door: true, sublet: true },
+    { name: 'Small room', type: 'bedroom', m2: 7, door: true, sublet: true },
+    { name: 'Walk-through', type: 'bedroom', m2: 12, door: false, sublet: true },
+    { name: 'Bath', type: 'bath', m2: 6 },
+  ];
+  const lay = R.analyseLayout({ plan });
+  assert.equal(lay.lettableCount, 1);
+  assert.equal(lay.perRoomPossible, false);
+  assert.equal(lay.recommendedMode, 'whole');
+  const r = R.calculate({ ...base, mode: 'rooms', plan });
+  assert.equal(r.income.rooms.length, 1, 'only the private 16 m² room earns rent');
+  assert.ok(r.warnings.some((w) => w.level === 'bad' && /does not work as a WG/.test(w.text)));
+  const whole = R.calculate({ ...base, mode: 'whole', plan });
+  assert.ok(!whole.warnings.some((w) => /does not work as a WG/.test(w.text)));
+});
+
+test('R14 floor plan: kitchen size comes from the plan when a kitchen row exists', () => {
+  const plan = [
+    { name: 'Room A', type: 'bedroom', m2: 14, door: true, sublet: true },
+    { name: 'Room B', type: 'bedroom', m2: 12, door: true, sublet: true },
+    { name: 'Kitchen', type: 'kitchen', m2: 11 },
+  ];
+  const r = R.calculate({ ...base, mode: 'rooms', plan, kitchenM2: 5 });
+  assert.equal(r.areas.kitchenM2, 11);
+  assert.equal(r.income.rooms.length, 2);
+});

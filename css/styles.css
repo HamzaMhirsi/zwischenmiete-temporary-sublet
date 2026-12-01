@@ -138,3 +138,54 @@ table.spend button.del { padding: 2px 8px; background: transparent; color: var(-
 .ai-mode { font-size: 12px; color: var(--warn); border: 1px solid var(--warn); border-radius: 6px; padding: 6px 10px; }
 table.prices td .hint { margin: 2px 0 0; white-space: normal; font-weight: 400; }
 table.prices td:first-child { min-width: 180px; }
+
+/* Wizard */
+.stepper { display: flex; gap: 4px; padding: 12px 20px; max-width: 980px; margin: 0 auto; overflow-x: auto; }
+.st-btn { display: flex; align-items: center; gap: 8px; flex: 1; min-width: max-content; background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 6px 12px 6px 6px; }
+.st-n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--line); color: var(--ink); font-size: 12px; font-weight: 700; }
+.st-btn.done { color: var(--ink); }
+.st-btn.done .st-n { background: var(--good); color: #fff; }
+.st-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.st-btn.active .st-n { background: var(--accent); color: #fff; }
+.wizard { max-width: 980px; margin: 0 auto; padding: 0 20px 20px; }
+.step[hidden] { display: none; }
+.lead { font-size: 13px; margin: 0 0 12px; }
+.wiz-nav { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; margin-top: 8px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 -4px 16px rgba(0,0,0,.06); }
+.wiz-live { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; font-size: 12px; color: var(--muted); }
+.wiz-live b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.wiz-live b.good { color: var(--good); } .wiz-live b.bad { color: var(--bad); }
+details.more { margin-top: 10px; }
+details.more summary { cursor: pointer; color: var(--accent); font-size: 12px; }
+table.plan { min-width: 640px; }
+table.plan th { font-size: 11px; color: var(--muted); font-weight: 500; text-align: left; padding: 3px; }
+table.plan td { padding: 2px 3px; vertical-align: middle; }
+table.plan input, table.plan select { padding: 4px 6px; font-size: 12px; }
+table.plan td.num-c { width: 70px; } table.plan td.c { text-align: center; width: 64px; }
+table.plan td.st { font-size: 12px; white-space: nowrap; }
+table.plan button.del { padding: 2px 8px; background: transparent; color: var(--muted); border-color: var(--line); }
+.layout-box { margin-top: 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); font-size: 13px; }
+.layout-box:empty { display: none; }
+.layout-box.ok { border-color: var(--good); }
+.layout-box.whole { border-color: var(--accent); background: var(--accent-soft); }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mode-opt { flex-direction: row; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font-size: 13px; cursor: pointer; }
+.mode-opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.mode-opt.disabled { opacity: .55; cursor: not-allowed; }
+.mode-opt input { margin-top: 3px; width: auto; flex: none; }
+#results .card { margin-bottom: 16px; }
+@media (max-width: 640px) {
+  .modes { grid-template-columns: 1fr; }
+  .st-t { display: none; }
+  .st-btn.active .st-t { display: inline; }
+}
+
+/* AI progress */
+.ai-progress { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 8px; }
+.ai-progress-top, .ai-progress-bottom { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.bar { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.bar-fill { height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .5s linear;
+  background-image: linear-gradient(90deg, transparent 0, rgba(255,255,255,.35) 50%, transparent 100%); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .bar-fill { animation: none; } }
+button.small { padding: 3px 10px; font-size: 12px; }

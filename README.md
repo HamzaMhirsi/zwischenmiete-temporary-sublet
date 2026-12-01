@@ -6,6 +6,8 @@ It is built as **rules as code**: every price, cost and legal rule is a named ru
 
 ## Features
 
+- **Guided steps.** The page walks you through 7 steps: listing → floor plan → condition → spending list → rent → running costs → results. A bar at the bottom shows upfront cash, monthly profit and the break-even goal while you fill it in, and you can jump to any step.
+- **Floor plan decides the model.** List every space from the Grundriss (type, m², floor, own door). A room only counts as a WG room if it has its own door from a shared space (not a walk-through room), is at least 9 m², and is not the living room with the open kitchen. If fewer than 2 such rooms exist (for example a 2-room maisonette with an open kitchen), only **whole apartment** is allowed. "Start from the listing" makes a first draft from Zimmer and m² for you to correct.
 - **Address → distance to center.** Type the address and it is looked up on OpenStreetMap. The straight-line distance to Alexanderplatz sets the location zone, and the zone sets market prices.
 - **Market value for subletting.** Each room's rent is estimated from the zone and its size (or you type your own). You can also sublet the whole apartment at €/m².
 - **Furnishing cost per m²**, separately for bedrooms, living areas and the kitchen, depending on whether the furniture is **all from Kleinanzeigen**, a mix, or all new. Already furnished apartments and fitted kitchens (Einbauküche) are taken into account.
@@ -15,7 +17,7 @@ It is built as **rules as code**: every price, cost and legal rule is a named ru
 - **Break-even goal:** break even within **6 months if the kitchen is already there, 9 months if you have to buy one** (deposit counted as money you get back). If you miss it, the page shows how much you're short, the most you can spend, or how much more rent you'd need. You can change the goal in section 7.
 - **Spending list:** every purchase with category, room, quantity, price, transport cost, status (planned / found / bought) and a Kleinanzeigen link. Tick **Free** when you find something for free: it then costs nothing (only transport), and the page shows how much free finds saved you. Each part with items (furniture, kitchen, renovation, other) replaces its €/m² estimate. "Fill with starter list" adds a typical shopping list for the apartment.
 - **Saved apartments as folders:** give each apartment you research a name and click **Save**. It becomes a folder you can share (see below).
-- **AI analysis (Claude):** one click sends your inputs and the calculated results to Claude, which checks for unrealistic numbers, flags risks (including German rental law), gives a go / caution / no-go verdict and its own realistic monthly profit. You can add listing text as extra context.
+- **AI review (optional add-on, step 7):** one click sends your inputs and the calculated results to Claude, which checks for unrealistic numbers, flags risks (including German rental law), gives a go / caution / no-go verdict and its own realistic monthly profit. You can add listing text as extra context.
 - **Market only (ignore legal):** a second AI button that leaves rent caps and landlord rules out and gives the hard market numbers: low / typical / high rent per room, the whole-flat alternative, the real cost of the big purchases, and the monthly, year-1 and 5-year profit at market prices. Check the legal side separately before you sign.
 - **Legal checks:** landlord's sublet permission (§540 BGB), deposit cap (§551 BGB), a rough **Mietpreisbremse** limit for your subtenants, and Zweckentfremdungsverbot for short-term rentals.
 
@@ -88,11 +90,12 @@ data/
 └── apartments/
     └── buckow-deutsche-wohnen-77m2/   ← one folder per apartment
         ├── apartment.json             ← all inputs, notes, last AI analysis
+        ├── floorplan.csv              ← every space, its type, floor, and whether it can be let
         ├── spending.csv               ← the spending list (edit it by hand if you like)
         └── projection.csv             ← month-by-month cash projection
 ```
 
-- `apartments.csv` is rebuilt on every save: address, rent, upfront cash, spending total, savings from free finds, monthly profit, break-even month, whether the goal is met, AI verdict.
+- `apartments.csv` is rebuilt on every save: address, sublet model (whole / per room), private rooms, rent, upfront cash, spending total, savings from free finds, monthly profit, break-even month, whether the goal is met, AI verdict.
 - You can edit `spending.csv` directly (columns: `category, room, item, qty, unit_price_eur, free, transport_eur, total_eur, status, link, notes`; `free` is `yes`/`no`). Reopen the apartment on the page to load your changes.
 - Files use commas. In German Excel, import via *Data → From Text/CSV* if everything lands in one column.
 
@@ -130,6 +133,7 @@ npm test
 | R11 Spending list | Cost = qty × price unless found free, plus transport; a part with items replaces its €/m² estimate |
 | R12 Starter list | Typical shopping list from rooms, kitchen, renovation level and furniture source |
 | R13 Break-even goal | 6 months with kitchen, 9 without; shows the gap, max spending, or extra rent needed |
+| R14 Floor plan | Which spaces are private rooms (own door, ≥ 9 m², not shared space); per room needs ≥ 2 of them, otherwise whole apartment only |
 | L1–L4 Legal | Sublet permission, deposit cap, Mietpreisbremse estimate, Zweckentfremdung |
 
 To change an assumption (for example room prices in a zone, or Kleinanzeigen €/m²), edit `PARAMS` at the top of `js/rules.js`.
