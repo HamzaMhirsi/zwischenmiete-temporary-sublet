@@ -131,46 +131,153 @@ async function analyze(input, notes, mode) {
     rules_engine_result: result,
   };
   const userMsg = `Analyse this sublet business case:\n\n${JSON.stringify(payload, null, 2)}`;
-  const done = (r) => ({ ...r, analysis: { ...r.analysis, mode: market ? 'market' : 'full' } });
-  if (PROVIDER === 'openrouter') return done(await analyzeViaOpenRouter(userMsg, system));
-  const response = await getClient().messages.parse({
-    model: MODEL,
-    max_tokens: 16000,
-    output_config: { effort: 'high', format: zodOutputFormat(Analysis) },
-    system,
-    messages: [{ role: 'user', content: userMsg }],
-  });
-  if (response.stop_reason === 'refusal') {
-    throw Object.assign(new Error('The AI declined to analyse this request.'), { status: 422 });
-  }
-  if (response.stop_reason === 'max_tokens' || !response.parsed_output) {
-    throw Object.assign(new Error('The AI answer was incomplete. Please try again.'), { status: 502 });
-  }
-  return done({ analysis: response.parsed_output, model: response.model, usage: response.usage });
+  const r = await askJson({ system, schema: Analysis, content: userMsg });
+  return { ...r, analysis: { ...r.data, mode: market ? 'market' : 'full' } };
 }
 
-// OpenRouter: ask for JSON matching the schema in the prompt, then validate it here with zod.
-async function analyzeViaOpenRouter(userMsg, system) {
-  const schema = JSON.stringify(z.toJSONSchema(Analysis));
-  const response = await getClient().messages.create({
-    model: MODEL,
-    max_tokens: 16000,
-    system: `${system}\n\nAnswer with one JSON object only (no markdown, no text around it) that matches this JSON Schema:\n${schema}`,
-    messages: [{ role: 'user', content: userMsg }],
-  });
+// One structured call to Claude. `content` is a string or an array of content blocks (text, images).
+// Anthropic: native structured outputs. OpenRouter: the schema goes in the prompt and zod validates the answer.
+async function askJson({ system, schema, content, maxTokens = 16000 }) {
+  const messages = [{ role: 'user', content }];
+  let response; let data;
+  if (PROVIDER === 'openrouter') {
+    response = await getClient().messages.create({
+      model: MODEL,
+      max_tokens: maxTokens,
+      system: `${system}\n\nAnswer with one JSON object only (no markdown, no text around it) that matches this JSON Schema:\n${JSON.stringify(z.toJSONSchema(schema))}`,
+      messages,
+    });
+  } else {
+    response = await getClient().messages.parse({
+      model: MODEL, max_tokens: maxTokens, output_config: { effort: 'high', format: zodOutputFormat(schema) }, system, messages,
+    });
+  }
   if (response.stop_reason === 'refusal') {
-    throw Object.assign(new Error('The AI declined to analyse this request.'), { status: 422 });
+    throw Object.assign(new Error('The AI declined this request.'), { status: 422 });
   }
   if (response.stop_reason === 'max_tokens') {
     throw Object.assign(new Error('The AI answer was incomplete. Please try again.'), { status: 502 });
   }
-  const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-  const start = text.indexOf('{'); const end = text.lastIndexOf('}');
-  let json = null;
-  try { json = JSON.parse(text.slice(start, end + 1)); } catch { /* handled below */ }
-  const parsed = Analysis.safeParse(json);
-  if (!parsed.success) throw Object.assign(new Error('The AI answer was not in the expected format. Please try again.'), { status: 502 });
-  return { analysis: parsed.data, model: response.model || MODEL, usage: response.usage };
+  if (PROVIDER === 'openrouter') {
+    const text = response.content.filter((x) => x.type === 'text').map((x) => x.text).join('');
+    let json = null;
+    try { json = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); } catch { /* handled below */ }
+    const parsed = schema.safeParse(json);
+    if (!parsed.success) throw Object.assign(new Error('The AI answer was not in the expected format. Please try again.'), { status: 502 });
+    data = parsed.data;
+  } else {
+    data = response.parsed_output;
+    if (!data) throw Object.assign(new Error('The AI answer was incomplete. Please try again.'), { status: 502 });
+  }
+  return { data, model: response.model || MODEL, usage: response.usage };
+}
+
+// ---------------------------------------------------------------------------
+// Listing import: fetch a listing page (and its photos, which usually include the
+// floor plan) and let Claude extract the numbers and the room layout.
+// ---------------------------------------------------------------------------
+const ROOM_TYPES = Object.keys(Rules.PARAMS.roomTypes);
+const ListingData = z.object({
+  title: z.string().describe('Short name for this apartment, e.g. "Heimsbrunner Str. 18, 2 Zi maisonette"'),
+  address: z.string().describe('Street, house number, postcode, Berlin. Empty if not given'),
+  landlord: z.string(),
+  size_m2: z.number(),
+  rooms_listed: z.number().describe('Number of rooms (Zimmer) as stated in the listing'),
+  cold_rent: z.number().describe('Kaltmiete €/month'),
+  service_charges: z.number().describe('Nebenkosten €/month without heating'),
+  heating: z.number().describe('Heizkosten €/month; 0 if included in Nebenkosten'),
+  deposit: z.number().describe('Kaution €'),
+  agent_fee: z.number().describe('Provision €, 0 if none'),
+  available_from: z.string(),
+  kitchen_fitted: z.boolean().describe('True only if a complete fitted kitchen (Einbauküche) is included'),
+  furnished: z.boolean(),
+  renovation_level: z.enum(['none', 'light', 'heavy']).describe('What the new tenant must do: none, light (painting, small fixes), heavy (floors, bathroom)'),
+  floor_plan_found: z.boolean().describe('True if one of the images is a floor plan (Grundriss)'),
+  plan: z.array(z.object({
+    name: z.string().describe('As labelled in the floor plan, e.g. "Zimmer 1", "Küche", "Flur"'),
+    type: z.enum(ROOM_TYPES).describe('bedroom/living = room that could be private; living_kitchen = room with an open kitchen; kitchen; bath; hall (incl. stairs); storage; other. Balconies are not listed.'),
+    m2: z.number().describe('From the floor plan; estimate if not written, so the total roughly matches the living space'),
+    level: z.string().describe('Floor, e.g. "EG", "OG", "1. OG"'),
+    door: z.boolean().describe('True only if the room has its own door to a hallway or shared space. False for walk-through rooms or rooms openly connected to the hallway (dashed line / no wall)'),
+  })).describe('Every space in the apartment except balconies'),
+  layout_notes: z.string().describe('How the layout works for subletting: which rooms are private, walk-through rooms, open kitchen, stairs, floors'),
+  summary: z.string().describe('3-5 sentences: the apartment, condition, what the tenant must do, location'),
+  uncertain: z.array(z.string()).describe('Values you had to guess or could not find'),
+});
+
+const LISTING_SYSTEM = `You read Berlin rental listings (Exposés) for a business that rents apartments and sublets them furnished.
+Extract the facts exactly as written: rents and deposit in euros as numbers (German format "1.122,16 €" is 1122.16).
+Read the floor plan image carefully if there is one: list every space with its label, size, floor and whether it has its own door.
+A dashed line or missing wall between a room and the hallway means the room is open to it (door = false). A room containing the kitchen units is living_kitchen if it is also a living room.
+If there is no floor plan, build the most likely plan from the room count and size, and say so in uncertain.
+Do not invent amenities. Write notes in clear, plain English.`;
+
+function isPublicHttpUrl(raw) {
+  let u; try { u = new URL(raw); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol)) return null;
+  const h = u.hostname.toLowerCase();
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return null;
+  if (/^(\d+\.){3}\d+$/.test(h) || h.includes(':') || h.startsWith('[')) return null; // no raw IPs
+  return u;
+}
+
+async function fetchLimited(url, { maxBytes, accept }) {
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh) sublet-calculator', Accept: accept, 'Accept-Language': 'de,en' },
+    redirect: 'follow', signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok) throw Object.assign(new Error(`The listing site answered ${res.status}.`), { status: 502 });
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > maxBytes) throw Object.assign(new Error('The page is too large.'), { status: 413 });
+  return { buf, type: res.headers.get('content-type') || '' };
+}
+
+const decodeHtml = (s) => s
+  .replace(/&#x([0-9a-f]+);/gi, (m, c) => String.fromCodePoint(parseInt(c, 16)))
+  .replace(/&#(\d+);/g, (m, c) => String.fromCodePoint(+c))
+  .replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ')
+  .replace(/\\u([0-9a-f]{4})/gi, (m, c) => String.fromCharCode(parseInt(c, 16))).replace(/\\\//g, '/');
+
+function pageToTextAndImages(html, base) {
+  const decoded = decodeHtml(html);
+  const text = decoded
+    .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr|dd|dt)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+  // Structured data inside scripts often holds the real values (address, costs), so keep JSON-looking chunks too.
+  const data = (decoded.match(/\{"[^<]{200,}?\}(?=\s*[,\]}<])/g) || []).join('\n').slice(0, 15000);
+  const urls = new Set();
+  for (const m of decoded.matchAll(/(?:https?:)?\/\/[^\s"'<>()]+?\.(?:jpe?g|png|webp)(?:\?[^\s"'<>()]*)?/gi)) {
+    try {
+      const u = new URL(m[0].startsWith('//') ? 'https:' + m[0] : m[0], base);
+      if (/logo|icon|favicon|sprite|placeholder|banner|gruenstrom|campaign|avatar/i.test(u.pathname)) continue;
+      // Ask for a readable size and no cropping (crop would cut floor plans).
+      u.searchParams.delete('crop'); if (u.searchParams.has('width')) u.searchParams.set('width', '1000');
+      urls.add(u.toString());
+    } catch { /* skip */ }
+  }
+  return { text: text.slice(0, 20000), data, images: [...urls].slice(0, 8) };
+}
+
+async function extractListing(rawUrl) {
+  const url = isPublicHttpUrl(rawUrl);
+  if (!url) throw Object.assign(new Error('Paste a full public listing link (https://…).'), { status: 400 });
+  const page = await fetchLimited(url, { maxBytes: 5_000_000, accept: 'text/html' });
+  const { text, data, images } = pageToTextAndImages(page.buf.toString('utf8'), url);
+  const blocks = [];
+  for (const img of images) {
+    try {
+      const u = isPublicHttpUrl(img); if (!u) continue;
+      const { buf, type } = await fetchLimited(u, { maxBytes: 4_000_000, accept: 'image/*' });
+      const media = (type.match(/image\/(jpeg|png|webp|gif)/) || [])[0];
+      if (!media) continue;
+      blocks.push({ type: 'image', source: { type: 'base64', media_type: media, data: buf.toString('base64') } });
+    } catch { /* skip broken images */ }
+  }
+  blocks.push({ type: 'text', text: `Listing URL: ${url}\n\nVisible page text:\n${text}\n\nStructured data found in the page:\n${data || '(none)'}\n\nThe ${blocks.length} image(s) above are the listing photos. Extract the listing.` });
+  const r = await askJson({ system: LISTING_SYSTEM, schema: ListingData, content: blocks, maxTokens: 8000 });
+  return { listing: r.data, url: url.toString(), images: images.length, imagesRead: blocks.length - 1, model: r.model };
 }
 
 function errorStatus(err) {
@@ -314,6 +421,17 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/api/status') return sendJson(res, 200, { ai: hasKey(), model: MODEL, provider: PROVIDER });
 
+  if (url.pathname === '/api/listing' && req.method === 'POST') {
+    if (!hasKey()) return sendJson(res, 400, { error: 'No API key yet. Add OPENROUTER_API_KEY to the .env file and restart the server.' });
+    try {
+      const { url: link } = JSON.parse(await readBody(req));
+      return sendJson(res, 200, await extractListing(String(link || '').trim()));
+    } catch (err) {
+      const [status, message] = err.name === 'TimeoutError' ? [504, 'The listing site did not answer in time.'] : errorStatus(err);
+      console.error('[listing]', status, err.message);
+      return sendJson(res, status, { error: message });
+    }
+  }
   if (url.pathname === '/api/analyze' && req.method === 'POST') {
     if (!hasKey()) return sendJson(res, 400, { error: 'No API key yet. Add OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) to the .env file and restart the server.' });
     try {

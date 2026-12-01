@@ -189,3 +189,18 @@ table.plan button.del { padding: 2px 8px; background: transparent; color: var(--
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .bar-fill { animation: none; } }
 button.small { padding: 3px 10px; font-size: 12px; }
+
+/* Side panel: AI from a listing link */
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(480px, 100vw); z-index: 20; overflow-y: auto;
+  background: var(--card); border-left: 1px solid var(--line); box-shadow: -8px 0 28px rgba(0,0,0,.18); padding: 16px 18px 28px; display: grid; gap: 10px; align-content: start; }
+.drawer[hidden] { display: none; }
+.drawer-head { display: flex; justify-content: space-between; align-items: center; }
+.drawer-head h2 { margin: 0; }
+.drawer .n { width: auto; padding: 0 6px; border-radius: 6px; }
+.wide-btn { width: 100%; padding: 9px 14px; }
+.facts h3 { color: var(--ink); font-size: 14px; margin: 4px 0; }
+table.plan-mini { margin-top: 8px; }
+table.plan-mini td, table.plan-mini th { font-size: 12px; }
+#linkOut ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; }
+#linkOut p { margin: 6px 0; }
+@media (min-width: 1200px) { body.drawer-open .stepper, body.drawer-open .wizard { margin-left: max(20px, calc((100vw - 480px - 980px) / 2)); } }

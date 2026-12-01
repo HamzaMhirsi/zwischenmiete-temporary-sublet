@@ -535,34 +535,39 @@
 
   // Progress while the AI works (usually 60–90 s). The bar is time-based: the API does not report progress.
   const EXPECTED_S = 75;
-  function showProgress(mode, onCancel) {
-    const t0 = Date.now();
-    const stages = [
-      [0, 'Sending your numbers and floor plan'],
-      [4, mode === 'market' ? 'Checking market prices for this area' : 'Checking your inputs for mistakes'],
-      [25, mode === 'market' ? 'Estimating rents, costs and profit' : 'Judging the business case and the risks'],
-      [55, 'Writing the answer'],
-      [EXPECTED_S + 10, 'Taking longer than usual, still working'],
-    ];
-    aiOut.innerHTML = `<div class="ai-progress" role="status">
-        <div class="ai-progress-top"><b id="aiStage"></b><span id="aiTime" class="hint inline"></span></div>
-        <div class="bar"><div class="bar-fill" id="aiBar"></div></div>
-        <div class="ai-progress-bottom"><span class="hint inline">Usually takes 1–1½ minutes. You can keep working on the other steps.</span>
-          <button type="button" class="ghost small" id="aiCancel">Cancel</button></div>
+  const reviewStages = (mode) => [
+    [0, 'Sending your numbers and floor plan'],
+    [4, mode === 'market' ? 'Checking market prices for this area' : 'Checking your inputs for mistakes'],
+    [25, mode === 'market' ? 'Estimating rents, costs and profit' : 'Judging the business case and the risks'],
+    [55, 'Writing the answer'],
+  ];
+  // Time-based progress bar in `box`. Returns { stop, phase(stages, expectedSeconds, from%, to%) }.
+  function showProgress(box, onCancel, note = 'Usually takes 1–1½ minutes. You can keep working on the other steps.') {
+    let t0 = Date.now(); let stages = reviewStages('full'); let expected = EXPECTED_S; let from = 0; let to = 96;
+    box.innerHTML = `<div class="ai-progress" role="status">
+        <div class="ai-progress-top"><b class="p-stage"></b><span class="p-time hint inline"></span></div>
+        <div class="bar"><div class="bar-fill"></div></div>
+        <div class="ai-progress-bottom"><span class="hint inline">${note}</span>
+          <button type="button" class="ghost small p-cancel">Cancel</button></div>
       </div>`;
-    document.getElementById('aiCancel').addEventListener('click', onCancel);
+    box.querySelector('.p-cancel').addEventListener('click', onCancel);
+    const start = Date.now();
     const tick = () => {
       const s = (Date.now() - t0) / 1000;
-      const pct = Math.min(96, 100 * (1 - Math.exp(-s / (EXPECTED_S / 2.2))));
-      const stage = stages.filter(([at]) => s >= at).pop()[1];
-      const bar = document.getElementById('aiBar'); if (!bar) return;
+      const pct = from + (to - from) * (1 - Math.exp(-s / (expected / 2.2)));
+      const all = (Date.now() - start) / 1000;
+      const st = s > expected + 15 ? 'Taking longer than usual, still working' : stages.filter(([at]) => s >= at).pop()[1];
+      const bar = box.querySelector('.bar-fill'); if (!bar) return;
       bar.style.width = pct.toFixed(1) + '%';
-      document.getElementById('aiStage').textContent = stage + '…';
-      document.getElementById('aiTime').textContent = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+      box.querySelector('.p-stage').textContent = st + '…';
+      box.querySelector('.p-time').textContent = `${Math.floor(all / 60)}:${String(Math.floor(all % 60)).padStart(2, '0')}`;
     };
     tick();
     const id = setInterval(tick, 500);
-    return () => clearInterval(id);
+    return {
+      stop: () => clearInterval(id),
+      phase: (st, exp, f, t) => { stages = st; expected = exp; from = f; to = t; t0 = Date.now(); tick(); },
+    };
   }
 
   async function runAnalysis(mode) {
@@ -572,7 +577,9 @@
     aiButtons.forEach((b) => { b.disabled = true; });
     btn.textContent = 'Analysing…';
     const ctrl = new AbortController();
-    const stopProgress = showProgress(mode, () => ctrl.abort());
+    const prog = showProgress(aiOut, () => ctrl.abort());
+    prog.phase(reviewStages(mode), EXPECTED_S, 0, 96);
+    const stopProgress = prog.stop;
     try {
       const res = await fetch('api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ input, notes: aiNotes.value, mode }), signal: ctrl.signal });
       const data = await res.json();
@@ -588,13 +595,13 @@
     }
   }
 
-  function renderAnalysis(a) {
+  function renderAnalysis(a, target = aiOut) {
     lastAnalysis = a;
     const label = { go: 'Go', caution: 'Caution', no_go: 'No-go' }[a.verdict];
     const list = (items, fn) => items.length ? `<ul>${items.map(fn).join('')}</ul>` : '<p class="hint">None.</p>';
     const market = a.mode === 'market';
     const prices = a.price_estimates || [];
-    aiOut.innerHTML = `
+    target.innerHTML = `
       <p class="hint ai-stale" hidden>You changed inputs since this analysis. Run it again to update.</p>
       ${market ? '<p class="ai-mode">Market only: legal limits (Mietpreisbremse, landlord permission) were left out. Check them separately before you sign.</p>' : ''}
       <div class="ai-verdict v-${a.verdict}">
@@ -617,6 +624,103 @@
   }
   btnAnalyze.addEventListener('click', () => runAnalysis('full'));
   btnAnalyzeMarket.addEventListener('click', () => runAnalysis('market'));
+
+  // ---------- side panel: full analysis from a listing link ----------
+  const drawer = document.getElementById('aiDrawer');
+  const btnDrawer = document.getElementById('btnDrawer');
+  const linkUrl = document.getElementById('linkUrl');
+  const linkProgress = document.getElementById('linkProgress');
+  const linkFacts = document.getElementById('linkFacts');
+  const linkOut = document.getElementById('linkOut');
+  const btnLinkRun = document.getElementById('btnLinkRun');
+  function openDrawer(open) {
+    drawer.hidden = !open;
+    btnDrawer.setAttribute('aria-expanded', String(open));
+    document.body.classList.toggle('drawer-open', open);
+    if (open) { if (!linkUrl.value) linkUrl.value = form.elements.listingUrl.value || ''; linkUrl.focus(); }
+  }
+  btnDrawer.addEventListener('click', () => openDrawer(drawer.hidden));
+  document.getElementById('btnDrawerClose').addEventListener('click', () => openDrawer(false));
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !drawer.hidden) openDrawer(false); });
+  linkUrl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runLinkAnalysis(); } });
+
+  // Put the extracted listing into the wizard as a new apartment.
+  async function applyListing(L, url) {
+    const set = (name, v) => { const el = form.elements[name]; if (!el) return; if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? ''; };
+    currentApt = ''; aptSelect.value = ''; spending = []; renderSpending();
+    set('listingUrl', url); set('address', L.address); set('lat', ''); set('lon', ''); set('manualDistanceKm', '');
+    set('sizeM2', L.size_m2); set('roomCount', L.rooms_listed);
+    set('coldRent', L.cold_rent); set('serviceCharges', L.service_charges); set('heating', L.heating);
+    set('deposit', L.deposit); set('agentFee', L.agent_fee); set('takeoverFee', 0);
+    set('kitchenFurnished', L.kitchen_fitted); set('apartmentFurnished', L.furnished); set('renovationLevel', L.renovation_level);
+    set('wholeRentOverride', '');
+    plan = L.plan.map((p) => ({ name: p.name, type: p.type, m2: p.m2, level: p.level, door: p.door, sublet: (p.type === 'bedroom' || p.type === 'living') && p.door, rent: '' }));
+    const lay = Rules.analyseLayout({ plan });
+    form.querySelector(`input[name="mode"][value="${lay.perRoomPossible ? 'rooms' : 'whole'}"]`).checked = true;
+    if (!aptName.value.trim() || document.getElementById('linkSave').checked) aptName.value = L.title;
+    aiNotes.value = [`Listing: ${url}`, L.landlord && `Landlord: ${L.landlord}`, L.available_from && `Available from: ${L.available_from}`,
+      L.summary, `Layout: ${L.layout_notes}`, L.uncertain.length ? `Uncertain: ${L.uncertain.join('; ')}` : ''].filter(Boolean).join('\n');
+    renderPlan();
+    if (L.address) await geocode();
+    update();
+  }
+
+  function renderFacts(L, info) {
+    const lay = last.layout;
+    linkFacts.innerHTML = `<div class="facts">
+      <h3>${esc(L.title)}</h3>
+      <p class="hint">${esc(L.address || 'No address found')}${L.landlord ? ' · ' + esc(L.landlord) : ''} · ${info.imagesRead} photo(s) read${L.floor_plan_found ? ', floor plan found ✓' : ', <b>no floor plan found</b>: the layout is a guess'}</p>
+      <div class="sp-summary">
+        <div>Size<b>${L.size_m2} m² · ${L.rooms_listed} Zi</b></div>
+        <div>Warm rent<b>${fmt(L.cold_rent + L.service_charges + L.heating)}</b></div>
+        <div>Deposit<b>${fmt(L.deposit)}</b></div>
+        <div>Model<b>${lay.perRoomPossible ? 'Per room possible' : 'Whole apartment'}</b></div>
+      </div>
+      <table class="num lines plan-mini"><thead><tr><th>Space</th><th>m²</th><th>Floor</th><th>Private room?</th></tr></thead><tbody>
+        ${lay.spaces.map((p) => `<tr><td>${esc(p.name)}</td><td>${p.m2}</td><td>${esc(p.level)}</td><td>${p.lettable ? '<span class="good">yes</span>' : esc(p.reason)}</td></tr>`).join('')}
+      </tbody></table>
+      <p class="hint">${esc(L.layout_notes)}</p>
+      ${L.uncertain.length ? `<p class="hint"><b>Guessed:</b> ${L.uncertain.map(esc).join('; ')}</p>` : ''}
+      <p class="hint">Filled into the steps. <a href="#" data-go-step="2">Check the floor plan</a> · <a href="#" data-go-step="7">See the results</a></p>
+    </div>`;
+  }
+  linkFacts.addEventListener('click', (e) => { const g = e.target.dataset.goStep; if (g) { e.preventDefault(); goTo(+g); } });
+
+  async function runLinkAnalysis() {
+    const url = linkUrl.value.trim();
+    if (!/^https?:\/\//i.test(url)) { linkOut.innerHTML = '<p class="hint bad">Paste the full link, starting with https://</p>'; return; }
+    const mode = document.getElementById('linkMode').value;
+    const ctrl = new AbortController();
+    btnLinkRun.disabled = true; aiButtons.forEach((b) => { b.disabled = true; });
+    linkFacts.innerHTML = ''; linkOut.innerHTML = '';
+    const prog = showProgress(linkProgress, () => ctrl.abort(), 'Usually 1½–2½ minutes in total.');
+    try {
+      prog.phase([[0, 'Opening the listing page'], [5, 'Reading the photos and floor plan'], [20, 'Extracting rents, sizes and rooms']], 45, 0, 40);
+      const res1 = await fetch('api/listing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }), signal: ctrl.signal });
+      const info = await res1.json();
+      if (!res1.ok) throw new Error(info.error || `Error ${res1.status}`);
+      prog.phase([[0, 'Filling in the steps and finding the address']], 4, 40, 45);
+      await applyListing(info.listing, info.url);
+      renderFacts(info.listing, info);
+      goTo(7);
+      prog.phase(reviewStages(mode), EXPECTED_S, 45, 97);
+      const input = buildInput();
+      const res2 = await fetch('api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ input, notes: aiNotes.value, mode }), signal: ctrl.signal });
+      const data = await res2.json();
+      if (!res2.ok) throw new Error(data.error || `Error ${res2.status}`);
+      aiInputSnapshot = JSON.stringify(input);
+      renderAnalysis(data.analysis, linkOut);
+      renderAnalysis(data.analysis, aiOut);
+      if (document.getElementById('linkSave').checked) await saveApt();
+      linkProgress.innerHTML = `<p class="hint good">Done.${document.getElementById('linkSave').checked ? ' ' + esc(aptStatus.textContent) : ''}</p>`;
+    } catch (e) {
+      linkProgress.innerHTML = `<p class="hint bad">${e.name === 'AbortError' ? 'Cancelled.' : esc(e.message)}</p>`;
+    } finally {
+      prog.stop();
+      btnLinkRun.disabled = false; aiButtons.forEach((b) => { b.disabled = false; });
+    }
+  }
+  btnLinkRun.addEventListener('click', runLinkAnalysis);
 
   // ---------- events ----------
   form.addEventListener('input', markAiStale);

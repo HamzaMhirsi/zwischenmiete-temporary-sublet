@@ -13,6 +13,7 @@
     <p class="sub">Rent an apartment and sublet it. What's it worth over the years?</p>
   </div>
   <div class="top-actions">
+    <button type="button" id="btnDrawer" aria-controls="aiDrawer" aria-expanded="false">AI from a listing link</button>
     <button type="button" id="btnExport" class="ghost">Export CSV</button>
     <button type="button" id="btnReset" class="ghost">Reset</button>
   </div>
@@ -242,6 +243,30 @@
     </div>
   </form>
 </main>
+
+<aside class="drawer" id="aiDrawer" hidden aria-label="AI analysis from a listing link">
+  <div class="drawer-head">
+    <h2><span class="n">AI</span> Full analysis from a link</h2>
+    <button type="button" class="ghost small" id="btnDrawerClose" aria-label="Close panel">✕</button>
+  </div>
+  <p class="hint lead">Paste a listing link. The AI reads the page and its photos (including the floor plan), fills in all the steps, runs the calculator and reviews the deal. Check the filled-in steps afterwards, especially the floor plan. Costs about €0.40 per listing (Opus).</p>
+  <label class="full">Listing link
+    <input id="linkUrl" type="url" placeholder="https://www.deutsche-wohnen.com/mieten/mietangebote/…">
+  </label>
+  <div class="grid">
+    <label>Review
+      <select id="linkMode">
+        <option value="full">Full review (incl. legal)</option>
+        <option value="market">Market only (ignore legal)</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" id="linkSave" checked> Save as a new apartment folder</label>
+  </div>
+  <button type="button" id="btnLinkRun" class="wide-btn">Analyse listing</button>
+  <div id="linkProgress"></div>
+  <div id="linkFacts"></div>
+  <div id="linkOut"></div>
+</aside>
 
 <footer class="foot">
   Estimates only, not legal or tax advice. Every assumption is in <code>js/rules.js</code>.
